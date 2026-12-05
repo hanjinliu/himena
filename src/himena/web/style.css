@@ -608,6 +608,88 @@ body {
   height: auto;
 }
 
+/* ---------------- command palette ---------------- */
+
+.himena-command-palette {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7000;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(600px, 80vw);
+  max-height: 70vh;
+  padding: 6px;
+  font-size: 13px;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background);
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.himena-command-palette-title {
+  font-weight: bold;
+}
+
+.himena-command-palette-message {
+  white-space: pre-wrap;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-command-palette-input {
+  flex: none;
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 13px;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background);
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 4px;
+  outline: none;
+}
+
+.himena-command-palette-input:focus {
+  border-color: var(--himena-base-color);
+}
+
+.himena-command-palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.himena-command-palette-item {
+  padding: 3px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.himena-command-palette-item.himena-selected {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-command-palette-item.himena-disabled {
+  color: var(--himena-foreground-dim);
+  cursor: default;
+}
+
+/* same color as the command palette of the Qt backend */
+.himena-command-palette-match {
+  color: #468cc6;
+}
+
+.himena-command-palette-empty {
+  padding: 3px 6px;
+  color: var(--himena-foreground-dim);
+}
+
 /* ---------------- dialogs ---------------- */
 
 .himena-dialog-card {
@@ -1113,4 +1195,194 @@ body {
 .himena-string-input-choice {
   font-size: 12px;
   justify-content: flex-start;
+}
+
+/* ---------------- rich text and markdown ---------------- */
+
+.himena-rich-text-edit,
+.himena-markdown-edit {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-rich-text-edit .nicegui-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background);
+  border: none;
+}
+
+.himena-rich-text-edit .q-editor__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.himena-markdown-edit .himena-markdown-raw {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+}
+
+.himena-markdown-edit .himena-markdown-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 8px;
+  font-size: 10pt;
+}
+
+/* Quasar's typography is too large for documents */
+.himena-rich-text-edit .q-editor__content :is(h1, h2, h3, h4, h5, h6),
+.himena-markdown-edit .himena-markdown-preview :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.6em 0 0.3em;
+  font-weight: bold;
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+
+.himena-rich-text-edit .q-editor__content h1,
+.himena-markdown-edit .himena-markdown-preview h1 {
+  font-size: 1.8em;
+}
+
+.himena-rich-text-edit .q-editor__content h2,
+.himena-markdown-edit .himena-markdown-preview h2 {
+  font-size: 1.5em;
+}
+
+.himena-rich-text-edit .q-editor__content h3,
+.himena-markdown-edit .himena-markdown-preview h3 {
+  font-size: 1.25em;
+}
+
+.himena-rich-text-edit .q-editor__content :is(h4, h5, h6),
+.himena-markdown-edit .himena-markdown-preview :is(h4, h5, h6) {
+  font-size: 1.1em;
+}
+
+.himena-control-button {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 4px;
+  color: var(--himena-foreground);
+}
+
+.himena-control-toggle .q-btn {
+  padding: 0 8px;
+  min-height: 22px;
+  font-size: 12px;
+}
+
+/* ---------------- function ---------------- */
+
+.himena-function-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 2px;
+  overflow: hidden;
+}
+
+.himena-function-label,
+.himena-function-param {
+  font-family: monospace;
+}
+
+.himena-function-edit .himena-function-code {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+}
+
+.himena-function-params {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.himena-function-param {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 3px;
+}
+
+.himena-function-param-label {
+  flex: none;
+  width: 60px;
+  text-align: right;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.himena-function-param-value {
+  flex: 1 1 auto;
+  font-family: monospace;
+}
+
+/* ---------------- dataframe plot ---------------- */
+
+.himena-dataframe-plot-view {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-dataframe-plot-splitter {
+  width: 100%;
+  height: 100%;
+}
+
+.himena-dataframe-plot-splitter > .q-splitter__panel {
+  overflow: hidden;
+}
+
+.himena-dataframe-plot-right {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  height: 100%;
+}
+
+.himena-dataframe-plot-right .himena-mpl-widget {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.himena-color-swatch-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.himena-color-swatch {
+  width: 25px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.himena-color-swatch:disabled {
+  cursor: default;
+  opacity: 0.5;
 }

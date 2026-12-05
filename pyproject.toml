@@ -52,7 +52,7 @@ himena = "himena.__main__:main"
 [project.optional-dependencies]
 pyqt6 = ["pyqt6"]
 pyside6 = ["pyside6"]
-web = ["nicegui>=4.1"]
+web = ["nicegui[native]>=4.1"]
 recommended = [
   "pyqt6",
   "himena[all]",

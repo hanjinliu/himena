@@ -25,7 +25,7 @@ class Scatter(PlotModelXY):
     )
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit, FacePropertyEdit
+        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -43,7 +43,7 @@ class Line(PlotModelXY):
     marker: Scatter | None = Field(None, description="Marker of the line.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit
+        from himena.magicgui import EdgePropertyEdit
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -63,7 +63,7 @@ class Bar(PlotModelXY):
     edge: Edge = Field(default_factory=Edge, description="Properties of the bars.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -89,7 +89,7 @@ class ErrorBar(PlotModelXY):
     )
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit
+        from himena.magicgui import EdgePropertyEdit
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -111,7 +111,7 @@ class Band(BasePlotModel):
     edge: Edge = Field(default_factory=Edge, description="Properties of the band edge.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -139,7 +139,7 @@ class Span(BasePlotModel):
     edge: Edge = Field(default_factory=Edge, description="Properties of the span edge.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -171,7 +171,7 @@ class Histogram(BasePlotModel):
     )
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.qt.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},

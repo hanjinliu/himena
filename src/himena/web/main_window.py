@@ -17,11 +17,11 @@ class MainWindowWeb(MainWindow[Element]):
 
     _backend_main_window: WebMainWindow
 
-    def __init__(self, app: Application, theme: Theme) -> None:
-        backend = WebMainWindow(app=app)
-        super().__init__(backend, app, theme)
-        backend._himena_main_window = self
-        backend._update_context()
+    def __init__(self, app: Application, theme: Theme, backend: str) -> None:
+        backend_win = WebMainWindow(app=app, backend=backend)
+        super().__init__(backend_win, app, theme)
+        backend_win._himena_main_window = self
+        backend_win._update_context()
 
     @property
     def url(self) -> str:

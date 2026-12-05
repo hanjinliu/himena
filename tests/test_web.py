@@ -11,7 +11,7 @@ pytest.importorskip("nicegui", minversion="4.1")
 
 from himena import StandardType  # noqa: E402
 from himena.standards.model_meta import TextMeta  # noqa: E402
-from himena.types import WindowRect  # noqa: E402
+from himena.types import WidgetDataModel, WindowRect  # noqa: E402
 
 
 @pytest.fixture
@@ -1062,3 +1062,313 @@ def test_backend_independent_widgets(web_ui):
     assert rng.value == (3, None)
     win._emit_btn_clicked()
     assert web_ui.tabs.current()[-1].to_model().value == "((0, 2), (1, 2)) (3, None)"
+
+
+# command palette
+# ------------------------------------------------------------------------------
+
+
+def test_command_palette(web_ui):
+    import asyncio
+
+    backend = web_ui._backend_main_window
+    palette = backend._command_palette
+    token = palette._props["token"]
+
+    def _items() -> dict[str, list]:
+        return {item[1]: item for item in palette._props["items"]}
+
+    backend._show_command_palette_impl("general")
+    assert palette._props["token"] == token + 1
+    assert palette._props["placeholder"] == "Search commands by name ..."
+    assert _items()["Duplicate Window"][3] == 0  # no window to duplicate
+    assert any(text.startswith("builtins: ") for text in _items())
+
+    web_ui.add_object("abc", type=StandardType.TEXT)
+    backend._show_command_palette_impl("general")
+    assert palette._props["token"] == token + 2
+    key, _, _, enabled = _items()["Duplicate Window"]
+    assert enabled == 1
+    asyncio.run(backend._on_palette_closed(key))
+    assert len(web_ui.tabs.current()) == 2
+    assert web_ui.tabs.current()[1].to_model().value == "abc"
+
+    # closing without choosing does nothing
+    backend._show_command_palette_impl("general")
+    asyncio.run(backend._on_palette_closed(None))
+    assert backend._palette_callback is None
+    assert len(web_ui.tabs.current()) == 2
+
+    backend._show_command_palette_impl("new")
+    assert palette._props["placeholder"] == "New ..."
+    key = _items()["builtins: New Text"][0]
+    asyncio.run(backend._on_palette_closed(key))
+    assert len(web_ui.tabs.current()) == 3
+
+    backend._show_command_palette_impl("recent")
+    assert palette._props["placeholder"] == "Open recent file ..."
+
+
+def test_command_palette_by_command(web_ui):
+    """The palette is opened by the command (in a worker thread)."""
+    import asyncio
+
+    backend = web_ui._backend_main_window
+    palette = backend._command_palette
+    token = palette._props["token"]
+
+    async def main():
+        await backend._exec_command("show-command-palette")
+        for _ in range(500):
+            if palette._props["token"] != token:
+                return
+            await asyncio.sleep(0.01)
+        raise TimeoutError("The command palette was not opened.")
+
+    asyncio.run(main())
+    assert len(palette._props["items"]) > 0
+
+
+def test_palette_choice(web_ui):
+    import asyncio
+
+    from himena.web import _modal
+
+    backend = web_ui._backend_main_window
+    palette = backend._command_palette
+
+    def command():
+        return backend._request_choice_dialog(
+            "Choose", "which one?", [("A", 1), ("B", 2)], how="palette"
+        )
+
+    async def run(key):
+        token = palette._props["token"]
+        task = asyncio.ensure_future(_modal.run_with_dialogs(command))
+        for _ in range(500):
+            if palette._props["token"] != token:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise TimeoutError("The command palette was not opened.")
+        assert palette._props["title"] == "Choose"
+        assert palette._props["message"] == "which one?"
+        assert [item[1] for item in palette._props["items"]] == ["A", "B"]
+        await backend._on_palette_closed(key)
+        return await task
+
+    assert asyncio.run(run(1)) == 2
+    assert asyncio.run(run(None)) is None
+
+
+# other built-in widgets
+# ------------------------------------------------------------------------------
+
+
+def _click(button):
+    from nicegui import events
+
+    for listener in button._event_listeners.values():
+        if listener.type == "click":
+            args = events.GenericEventArguments(
+                sender=button, client=button.client, args=None
+            )
+            events.handle_event(listener.handler, args)
+
+
+def test_rich_text_edit(web_ui, monkeypatch):
+    from himena_builtins.web.widgets import WebRichTextEdit
+
+    html = "<b>bold</b> text"
+    win = web_ui.add_object(html, type=StandardType.HTML)
+    widget = win.widget
+    assert isinstance(widget, WebRichTextEdit)
+    assert widget._editor._props["sanitize"]  # scripts are not run
+    model = win.to_model()
+    assert model.value == html
+    assert model.extension_default == ".html"
+    assert model.metadata.language == "HTML"
+    assert not win.is_modified
+
+    # emulate editing in the browser
+    widget._editor.set_value("<i>new</i>")
+    assert win.is_modified
+    assert win.to_model().value == "<i>new</i>"
+    widget.set_modified(False)
+    assert not win.is_modified
+
+    calls = []
+    monkeypatch.setattr(widget._editor, "run_method", lambda *args: calls.append(args))
+    control = widget.control_widget()
+    for button in control._buttons:
+        _click(button)
+    assert calls == [
+        ("runCmd", "bold"),
+        ("runCmd", "italic"),
+        ("runCmd", "underline"),
+        ("runCmd", "strikeThrough"),
+    ]
+    widget.run_command("foreColor", "#ff0000")
+    assert calls[-1] == ("runCmd", "foreColor", "#ff0000")
+
+    # color swatches run the command in the browser
+    assert len(control._swatches) == 2
+    for swatch in control._swatches:
+        assert swatch._props["type"] == "color"
+        assert {lis.type for lis in swatch._event_listeners.values()} == {
+            "mousedown",
+            "change",
+        }
+
+    widget.set_editable(False)
+    assert not widget.is_editable()
+    assert not any(button.enabled for button in control._buttons)
+    assert all("disabled" in swatch._props for swatch in control._swatches)
+    widget.set_editable(True)
+    assert not any("disabled" in swatch._props for swatch in control._swatches)
+
+
+def test_markdown_edit(web_ui):
+    from himena_builtins.web.widgets import WebMarkdownEdit
+
+    text = "# Title\n\n- item\n\n[link](https://example.com)"
+    win = web_ui.add_object(text, type=StandardType.MARKDOWN)
+    widget = win.widget
+    assert isinstance(widget, WebMarkdownEdit)
+    preview = widget._preview
+    assert "<h1>Title</h1>" in preview._props["innerHTML"]
+    assert preview._props["sanitize"]
+    # the preview is shown by default
+    assert preview.visible and not widget._editor.visible
+    assert win.to_model().value == text
+    assert win.to_model().extension_default == ".md"
+
+    control = widget.control_widget()
+    control.set_view_mode("Raw")
+    assert widget._editor.visible and not preview.visible
+    widget._editor.set_value("## Edited")  # emulate editing in the browser
+    assert win.is_modified
+    control.set_view_mode("Markdown")
+    assert preview.visible and not widget._editor.visible
+    assert "<h2>Edited</h2>" in preview._props["innerHTML"]
+    assert win.to_model().value == "## Edited"
+    widget.set_modified(False)
+    assert not win.is_modified
+
+
+def test_dict_view(web_ui):
+    from himena_builtins.web.widgets import WebDictView
+
+    win = web_ui.add_object({"a": 1, "b": "xyz", "c": 2.5}, type=StandardType.DICT)
+    view = win.widget
+    assert isinstance(view, WebDictView)
+    table = view._table
+    assert not table._props["colHeader"]
+    assert table._props["rowLabels"] == ["a", "b", "c"]
+    assert table.data_shape == (3, 1)
+    assert view._get_cells(0, 3, 0, 1) == [["1"], ["xyz"], ["2.5000"]]
+    model = win.to_model()
+    assert model.type == StandardType.DICT
+    assert model.extension_default == ".json"
+    assert model.value == {"a": 1, "b": "xyz", "c": 2.5}
+    assert not view.is_editable()
+    with pytest.raises(TypeError):
+        view.update_model(WidgetDataModel(value=[1, 2], type=StandardType.DICT))
+
+
+def test_function_edit(web_ui):
+    from functools import partial
+
+    from himena.standards.model_meta import FunctionMeta
+    from himena_builtins.web.widgets import WebFunctionEdit
+
+    win = web_ui.add_object(_sample_function, type=StandardType.FUNCTION)
+    widget = win.widget
+    assert isinstance(widget, WebFunctionEdit)
+    assert widget._code.value.startswith("def _sample_function(")
+    assert widget._code._props["language"] == "Python"
+    assert not widget._code.enabled  # read-only
+    model = win.to_model()
+    assert model.value is _sample_function
+    assert isinstance(model.metadata, FunctionMeta)
+    assert model.metadata.source_code.startswith("def _sample_function(")
+    control = widget.control_widget()
+    assert control._type_label.text == "builtins.function"
+
+    pfunc = partial(_sample_function, 1, c=3)
+    win = web_ui.add_object(pfunc, type=StandardType.FUNCTION)
+    widget = win.widget
+    params = widget._parameter_widgets
+    assert [p.label() for p in params] == ["a", "c"]
+    assert [p.value() for p in params] == [1, 3]
+    assert win.to_model().value is pfunc
+    assert (
+        widget.control_widget()._type_label.text
+        == "functools.partial of builtins.function"
+    )
+    widget.set_editable(False)
+    assert not widget.is_editable()
+    assert not any(p._value_edit.enabled for p in params)
+
+    # without source code
+    win = web_ui.add_object(print, type=StandardType.FUNCTION)
+    assert win.widget._code.value == repr(print)
+    assert win.to_model().metadata.source_code is None
+
+
+def _sample_function(a, b=2, c=0):
+    return a + b + c
+
+
+def test_dataframe_plot_view(web_ui):
+    pytest.importorskip("matplotlib")
+    import numpy as np
+
+    from himena.standards import plotting as hplt
+    from himena.standards.model_meta import DataFramePlotMeta
+    from himena_builtins.web.widgets import WebDataFramePlotView
+
+    df = {"x": np.arange(5), "y": np.arange(5) ** 2, "z": np.arange(5) * 3}
+    win = web_ui.add_object(df, type=StandardType.DATAFRAME_PLOT)
+    widget = win.widget
+    assert isinstance(widget, WebDataFramePlotView)
+    assert widget.control_widget() is widget.table_widget.control_widget()
+    plot_models = widget.plot_widget._plot_models
+    assert isinstance(plot_models, hplt.SingleAxes)
+    lines = plot_models.axes.models
+    assert [line.name for line in lines] == ["y", "z"]
+    assert len(widget.plot_widget.figure.axes[0].lines) == 2
+    # the toolbar of the plot is shown above the plot
+    right = widget.plot_widget.parent_slot.parent
+    assert right.default_slot.children == [
+        widget.plot_widget.control_widget(),
+        widget.plot_widget,
+    ]
+
+    # selecting the column "z" dims the other line
+    table = widget.table_widget.table
+    table.set_selections([(slice(0, 5), slice(2, 3))])
+    assert [line.edge.alpha for line in lines] == [0.4, 1.0]
+    table.set_selections([(slice(0, 1), slice(0, 1))])
+    assert [line.edge.alpha for line in lines] == [1.0, 1.0]
+
+    model = win.to_model()
+    assert model.type == StandardType.DATAFRAME_PLOT
+    assert isinstance(model.metadata, DataFramePlotMeta)
+    assert model.metadata.plot_color_cycle[0].lower() == "#1f77b4"  # tab10
+    assert list(model.value.keys()) == ["x", "y", "z"]
+
+    # scatter plot of a single column
+    meta = DataFramePlotMeta(plot_type="scatter")
+    win = web_ui.add_object(
+        {"y": np.arange(3)}, type=StandardType.DATAFRAME_PLOT, metadata=meta
+    )
+    models = win.widget.plot_widget._plot_models.axes.models
+    assert len(models) == 1 and isinstance(models[0], hplt.Scatter)
+
+
+def test_basic_widgets_are_registered():
+    from himena.plugins.install import _install_one
+
+    result = _install_one("himena_builtins.widget_impl.basic", False, "web")
+    assert result is not None and result.error is None

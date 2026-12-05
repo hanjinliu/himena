@@ -15,10 +15,7 @@ from himena.utils.table_selection import (
 )
 from himena.consts import StandardType
 from himena.standards import plotting as hplt
-from himena.qt.magicgui import (
-    FacePropertyEdit,
-    EdgePropertyEdit,
-)
+from himena.magicgui import FacePropertyEdit, EdgePropertyEdit
 
 if TYPE_CHECKING:
     from himena.magicgui._plot_types import FacePropertyDict, EdgePropertyDict

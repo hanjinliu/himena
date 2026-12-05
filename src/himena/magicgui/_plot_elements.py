@@ -4,12 +4,9 @@ from typing import Any, TYPE_CHECKING
 from magicgui.types import Undefined
 from magicgui.widgets import LineEdit, ComboBox
 from magicgui.widgets.bases import ValuedContainerWidget, ValueWidget
-from cmap import Colormap
-from himena.qt.magicgui._color import ColorEdit, ColormapEdit
-from himena.qt.magicgui._basic_widgets import FloatEdit
-from himena.qt.magicgui._toggle_switch import ToggleSwitch
+from cmap import Color, Colormap
+from himena.magicgui._utils import get_magicgui_type_map
 from himena._utils import to_color_or_colormap
-from himena.consts import MonospaceFontFamily
 
 if TYPE_CHECKING:
     from himena.magicgui._plot_types import (
@@ -21,30 +18,35 @@ if TYPE_CHECKING:
 
 class ColorOrColorCycleEdit(ValuedContainerWidget):
     def __init__(self, value=Undefined, **kwargs):
-        self._use_color_cycle = ToggleSwitch(value=False, text="use color cycle")
-        self._color = ColorEdit(value="black")
-        self._color_cycle = ColormapEdit(
-            value="tab10",
-            defaults=[
-                "tab10",
-                "tab10_colorblind",
-                "tab20",
-                "colorbrewer:Accent",
-                "colorbrewer:Dark2",
-                "colorbrewer:Paired",
-                "colorbrewer:Pastel1",
-                "colorbrewer:Pastel2",
-                "colorbrewer:Set1",
-                "colorbrewer:Set2",
-                "colorbrewer:Set3",
-            ],
-            visible=False,
+        type_map = get_magicgui_type_map()
+        self._use_color_cycle = type_map.create_widget(
+            False, options={"text": "use color cycle"}
+        )
+        self._color = type_map.create_widget(Color("black"))
+        self._color_cycle = type_map.create_widget(
+            Colormap("tab10"),
+            options={
+                "defaults": [
+                    "tab10",
+                    "tab10_colorblind",
+                    "tab20",
+                    "colorbrewer:Accent",
+                    "colorbrewer:Dark2",
+                    "colorbrewer:Paired",
+                    "colorbrewer:Pastel1",
+                    "colorbrewer:Pastel2",
+                    "colorbrewer:Set1",
+                    "colorbrewer:Set2",
+                    "colorbrewer:Set3",
+                ]
+            },
         )
         super().__init__(
             value,
             widgets=[self._use_color_cycle, self._color, self._color_cycle],
             **kwargs,
         )
+        self._color_cycle.visible = False
         self.margins = (0, 0, 0, 0)
         self.min_height = 60
         self._use_color_cycle.changed.connect(self._update_visibility)
@@ -118,12 +120,16 @@ class EdgePropertyEdit(ValuedContainerWidget["EdgePropertyDict"]):
     def __init__(self, value=Undefined, **kwargs):
         if value is None:
             value = Undefined
+        type_map = get_magicgui_type_map()
         self._edge_color = ColorOrColorCycleEdit(value="#000000", label="color")
-        self._edge_width = FloatEdit(value=1.0, label="width", min=0.0)
+
+        self._edge_width = type_map.create_widget(
+            1.0, label="width", options={"min": 0.0}
+        )
         self._edge_style = ComboBox(
             value="-", choices=self._STYLE_CHOICES, label="style"
         )
-        self._edge_style.native.setStyleSheet(f"font-family: {MonospaceFontFamily}")
+        # self._edge_style.native.setStyleSheet(f"font-family: {MonospaceFontFamily}")
         super().__init__(
             value,
             widgets=[self._edge_color, self._edge_width, self._edge_style],
@@ -169,8 +175,9 @@ class EdgePropertyEdit(ValuedContainerWidget["EdgePropertyDict"]):
 
 class LimitEdit(ValuedContainerWidget[tuple[float, float]]):
     def __init__(self, value=Undefined, **kwargs):
-        self._min_widget = FloatEdit(value=0.0, label="min")
-        self._max_widget = FloatEdit(value=1.0, label="max")
+        type_map = get_magicgui_type_map()
+        self._min_widget = type_map.create_widget(0.0, label="min")
+        self._max_widget = type_map.create_widget(1.0, label="max")
         super().__init__(
             value,
             widgets=[self._min_widget, self._max_widget],
@@ -198,10 +205,11 @@ class AxisPropertyEdit(ValuedContainerWidget["AxisPropertyDict"]):
     def __init__(self, value=Undefined, **kwargs):
         if value is None:
             value = Undefined
+        type_map = get_magicgui_type_map()
         self._lim_widget = LimitEdit(label="lim")
         self._scale_widget = ComboBox(choices=["linear", "log"], label="scale")
         self._label_widget = LineEdit(value="", label="label")
-        self._grid_widget = ToggleSwitch(value=False, text="grid")
+        self._grid_widget = type_map.create_widget(False, options={"text": "grid"})
         super().__init__(
             value,
             widgets=[
@@ -252,9 +260,7 @@ class DictEdit(ValuedContainerWidget[dict]):
     """
 
     def __init__(self, options: dict[str, dict], value=Undefined, **kwargs):
-        from himena.qt.magicgui import get_type_map
-
-        type_map = get_type_map()
+        type_map = get_magicgui_type_map()
         self._widget_dict: dict[str, ValueWidget] = {}
         for k, opt in options.items():
             _opt = opt.copy()

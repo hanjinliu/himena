@@ -176,6 +176,7 @@ export default {
     colLabels: Array, // null for numbers
     rowLabels: Array, // null for numbers
     colTooltips: Array,
+    colHeader: { type: Boolean, default: true }, // whether to show the column header
     labelFormat: String, // "zero" | "one" | "alpha" (column labels without `colLabels`)
     align: [String, Array], // "left" | "right", or "l" | "r" for each column
     monospace: Boolean,
@@ -211,7 +212,7 @@ export default {
     >
       <div ref="scroller" class="himena-table-scroller" @scroll="onScroll">
         <div class="himena-table-content" :style="{width: contentW + 'px', height: contentH + 'px'}">
-          <div class="himena-table-colheader" :style="{height: headerH + 'px', width: contentW + 'px'}">
+          <div v-if="colHeader" class="himena-table-colheader" :style="{height: headerH + 'px', width: contentW + 'px'}">
             <div
               class="himena-table-corner"
               :style="{width: rowHeaderW + 'px', height: headerH + 'px'}"
@@ -310,7 +311,7 @@ export default {
       return this.shape ? this.shape[1] : 0;
     },
     headerH() {
-      return HEADER_HEIGHT;
+      return this.colHeader ? HEADER_HEIGHT : 0;
     },
     rowHeaderW() {
       if (this.rowLabels) {

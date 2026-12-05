@@ -55,6 +55,7 @@ class TableView(Element, component="tableview.js"):
             colLabels=None,
             rowLabels=None,
             colTooltips=None,
+            colHeader=True,
             labelFormat="zero",
             align="left",
             monospace=monospace,
@@ -147,6 +148,11 @@ class TableView(Element, component="tableview.js"):
         self._props["rowLabels"] = _as_str_list(row_labels)
         self._props["colTooltips"] = _as_str_list(col_tooltips)
         self._props["labelFormat"] = label_format
+        self.update()
+
+    def set_column_header_visible(self, visible: bool) -> None:
+        """Show or hide the column header."""
+        self._props["colHeader"] = bool(visible)
         self.update()
 
     def set_align(self, align: str | Sequence[str]) -> None:

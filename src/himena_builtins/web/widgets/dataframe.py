@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import StringIO
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Mapping
 
+from cmap import Color, Colormap
 import numpy as np
 from nicegui import ui
 
 from himena.consts import StandardType
 from himena.data_wrappers import DataFrameWrapper, wrap_dataframe
 from himena.plugins import config_field, validate_protocol
-from himena.standards.model_meta import DataFrameMeta, TableMeta
+from himena.standards import plotting as hplt, roi as _roi
+from himena.standards.model_meta import DataFrameMeta, DataFramePlotMeta, TableMeta
 from himena.types import WidgetDataModel
 from himena.utils import proxy
 from himena.utils.collections import UndoRedoStack
@@ -27,6 +29,7 @@ from himena_builtins.web.widgets._table import (
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from himena.widgets import MainWindow
+    from himena_builtins.web.plot._canvas import WebModelMatplotlibCanvas
 
     _Index = int | slice | NDArray[np.integer]
 
@@ -392,6 +395,231 @@ class WebDataFrameView(ui.element):
                 return prx.map(np.arange(r.start, r.stop))
             return prx.map(r)
         return r
+
+
+class WebDictView(WebDataFrameView):
+    """A widget for viewing dictionary with scalar values."""
+
+    __himena_widget_id__ = "builtins:WebDictView"
+    __himena_display_name__ = "Built-in Dictionary Viewer"
+
+    def __init__(self, himena_ui: MainWindow | None = None):
+        super().__init__(himena_ui)
+        self._extension_default = ".json"
+        self._model_type = StandardType.DICT
+        self._table.set_column_header_visible(False)
+
+    @validate_protocol
+    def update_model(self, model: WidgetDataModel[dict]):
+        if not isinstance(model.value, Mapping):
+            raise TypeError(f"Expected a mapping, got {type(model.value)}.")
+        was_empty = self._df.num_columns() == 0
+        # keys are shown as the row labels
+        self._df = wrap_dataframe({k: [v] for k, v in model.value.items()})
+        self._transpose = True
+        self._proxy = proxy.IdentityProxy()
+        self._table.set_sort_indicator(None)
+        if ext := model.extension_default:
+            self._extension_default = ext
+        self._update_view()
+        if was_empty:
+            self._table.autofit_columns()
+        self._model_type = model.type
+        self._undo_stack.clear()
+        self._modified_override = None
+
+    @validate_protocol
+    def to_model(self) -> WidgetDataModel:
+        return WidgetDataModel(
+            value={k: v[0] for k, v in self._df.to_dict().items()},
+            type=self.model_type(),
+            extension_default=self._extension_default,
+        )
+
+    @validate_protocol
+    def size_hint(self) -> tuple[int, int]:
+        return 260, 260
+
+
+class WebDataFramePlotView(ui.element):
+    """A widget for viewing a dataframe on the left and its plot on the right.
+
+    ## Basic Usage
+
+    All the columns of the dataframe must be numerical data type. If there's only one
+    column, it will be considered as the y values. If there are more, the first column
+    will be the x values and the rest of the columns will be separate y values. If there
+    are more than one set of y values, selecting the columns will highlight the plot on
+    the right.
+    """
+
+    __himena_widget_id__ = "builtins:WebDataFramePlotView"
+    __himena_display_name__ = "Built-in DataFrame Plot View"
+
+    def __init__(self, himena_ui: MainWindow | None = None):
+        from himena_builtins.web.plot._canvas import WebModelMatplotlibCanvas
+
+        super().__init__("div")
+        self.classes("himena-dataframe-plot-view")
+        with self:
+            splitter = ui.splitter(value=35, limits=(5, 95))
+        splitter.classes("himena-dataframe-plot-splitter")
+        with splitter.before:
+            self._table_widget = WebDataFrameView(himena_ui)
+        with splitter.after:
+            right = ui.element("div").classes("himena-dataframe-plot-right")
+        with right:
+            self._plot_widget: WebModelMatplotlibCanvas = WebModelMatplotlibCanvas()
+        # the toolbar of the plot is shown above the plot
+        self._plot_widget.control_widget().move(right, target_index=0)
+        self._plot_widget.update_model(
+            WidgetDataModel(value=hplt.figure(), type=StandardType.PLOT)
+        )
+        self._splitter = splitter
+        self._model_type = StandardType.DATAFRAME_PLOT
+        self._color_cycle: list[str] | None = None
+        self._y_column_names: list[str] = []
+        self._table_widget.table.on_selection_change(self._update_plot_for_selections)
+
+    @property
+    def table_widget(self) -> WebDataFrameView:
+        """The dataframe viewer on the left."""
+        return self._table_widget
+
+    @property
+    def plot_widget(self) -> WebModelMatplotlibCanvas:
+        """The plot canvas on the right."""
+        return self._plot_widget
+
+    @validate_protocol
+    def update_model(self, model: WidgetDataModel):
+        df = wrap_dataframe(model.value)
+        col_names = df.column_names()
+        if isinstance(meta := model.metadata, DataFramePlotMeta):
+            plot_type = meta.plot_type
+            plot_background_color = meta.plot_background_color
+            plot_color_cycle_name = meta.plot_color_cycle
+        else:
+            plot_type = "line"
+            plot_background_color = "#FFFFFF"
+            plot_color_cycle_name = None
+        if plot_color_cycle_name is None:
+            if np.mean(Color(plot_background_color).rgba) > 0.5:
+                plot_color_cycle = Colormap("tab10")
+            else:
+                plot_color_cycle = Colormap("colorbrewer:Dark2")
+        else:
+            plot_color_cycle = Colormap(plot_color_cycle_name)
+
+        if len(col_names) == 0:
+            raise ValueError("No columns in the dataframe.")
+        elif len(col_names) == 1:
+            x = np.arange(df.num_rows())
+            y_column_names = col_names
+        else:
+            x = df.column_to_array(col_names[0])
+            y_column_names = col_names[1:]
+        fig = hplt.figure(background_color=plot_background_color)
+        colors = plot_color_cycle.color_stops.colors
+        if colors[0].rgba8[3] == 0:
+            colors = colors[1:]
+        for i, ylabel in enumerate(y_column_names):
+            y = df.column_to_array(ylabel)
+            color = colors[i % len(colors)]
+            if plot_type == "line":
+                fig.plot(x, y, color=color, name=ylabel)
+            elif plot_type == "scatter":
+                fig.scatter(x, y, color=color, name=ylabel)
+            else:
+                raise ValueError(f"Unsupported plot type: {plot_type!r}")
+        self._y_column_names = y_column_names
+        self._table_widget.update_model(model)
+        self._plot_widget.update_model(
+            WidgetDataModel(value=fig, type=StandardType.PLOT)
+        )
+        self._model_type = model.type
+        self._color_cycle = [c.hex for c in colors]
+
+    @validate_protocol
+    def to_model(self) -> WidgetDataModel:
+        table = self._table_widget.table
+        return WidgetDataModel(
+            value=self._table_widget.dataframe.unwrap(),
+            type=self.model_type(),
+            extension_default=".csv",
+            metadata=DataFramePlotMeta(
+                current_position=list(table.current_index),
+                selections=table.selections_as_tuples(),
+                plot_type="line",
+                plot_color_cycle=self._color_cycle,
+                plot_background_color="#FFFFFF",
+                rois=_roi.RoiListModel(),
+            ),
+        )
+
+    @validate_protocol
+    def model_type(self) -> str:
+        return self._model_type
+
+    @validate_protocol
+    def is_modified(self) -> bool:
+        return self._table_widget.is_modified()
+
+    @validate_protocol
+    def set_modified(self, value: bool) -> None:
+        self._table_widget.set_modified(value)
+
+    @validate_protocol
+    def is_editable(self) -> bool:
+        return self._table_widget.is_editable()
+
+    @validate_protocol
+    def set_editable(self, value: bool) -> None:
+        self._table_widget.set_editable(value)
+
+    @validate_protocol
+    def control_widget(self) -> WebDataFrameViewControl:
+        return self._table_widget.control_widget()
+
+    @validate_protocol
+    def size_hint(self) -> tuple[int, int]:
+        return 480, 300
+
+    def _update_plot_for_selections(self) -> None:
+        axes_layout = self._plot_widget._plot_models
+        if not isinstance(axes_layout, hplt.SingleAxes):
+            return
+        nrows = self._table_widget.dataframe.num_rows()
+        inds: set[int] = set()
+        for rsl, csl in self._table_widget.table.ranges:
+            if rsl.start == 0 and rsl.stop >= nrows:  # column selection
+                inds.update(range(csl.start, csl.stop))
+        if len(self._y_column_names) < self._table_widget.dataframe.num_columns():
+            inds.discard(0)  # x axis
+            offset = 1
+        else:
+            offset = 0
+        selected_names = {
+            self._y_column_names[i - offset]
+            for i in inds
+            if 0 <= i - offset < len(self._y_column_names)
+        }
+        if not selected_names:
+            selected_names = set(self._y_column_names)
+        changed = False
+        for model in axes_layout.axes.models:
+            alpha = 1.0 if model.name in selected_names else 0.4
+            if isinstance(model, hplt.Line):
+                changed |= model.edge.alpha != alpha
+                model.edge.alpha = alpha
+            elif isinstance(model, hplt.Scatter):
+                changed |= model.face.alpha != alpha or model.edge.alpha != alpha
+                model.face.alpha = alpha
+                model.edge.alpha = alpha
+        if changed:
+            self._plot_widget.update_model(
+                WidgetDataModel(value=axes_layout, type=StandardType.PLOT)
+            )
 
 
 class WebDataFrameViewControl(ui.element):

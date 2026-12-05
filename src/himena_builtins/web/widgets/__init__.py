@@ -1,14 +1,26 @@
 from himena_builtins.web.widgets.text import WebTextEdit, TextEditConfigs
+from himena_builtins.web.widgets.text_previews import WebMarkdownEdit, WebRichTextEdit
 from himena_builtins.web.widgets.table import WebSpreadsheet, SpreadsheetConfigs
-from himena_builtins.web.widgets.dataframe import WebDataFrameView, DataFrameConfigs
+from himena_builtins.web.widgets.dataframe import (
+    WebDataFrameView,
+    WebDataFramePlotView,
+    WebDictView,
+    DataFrameConfigs,
+)
 from himena_builtins.web.widgets.array import WebArrayView
+from himena_builtins.web.widgets.function import WebFunctionEdit
 
 __all__ = [
     "WebTextEdit",
     "TextEditConfigs",
+    "WebRichTextEdit",
+    "WebMarkdownEdit",
     "WebSpreadsheet",
     "SpreadsheetConfigs",
     "WebDataFrameView",
+    "WebDataFramePlotView",
+    "WebDictView",
     "DataFrameConfigs",
     "WebArrayView",
+    "WebFunctionEdit",
 ]

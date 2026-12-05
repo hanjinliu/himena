@@ -1,4 +1,4 @@
-from himena.qt.magicgui._plot_elements import AxisPropertyEdit, DictEdit
+from himena.magicgui._plot_elements import AxisPropertyEdit, DictEdit
 
 def test_axis_property_edit():
     """Test the AxisPropertyEdit widget."""

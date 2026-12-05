@@ -101,10 +101,11 @@ def _new_window_impl(
 
 def _init_backend(backend: str):
     # This function needed for proper import time calculation
-    if backend == "qt":
-        import himena.qt  # noqa: F401
-    elif backend == "web":
-        import himena.web  # noqa: F401
+    match backend.split(".")[0]:
+        case "qt":
+            import himena.qt  # noqa: F401
+        case "web":
+            import himena.web  # noqa: F401
 
 
 # Built-in plugins that import Qt widgets at the module level (for magicgui GUIs).
@@ -125,7 +126,7 @@ def _plugins_for_backend(plugins: list[str], backend: str) -> list[str]:
     web backend, the plugins that are written only for Qt (modules in a "qt" package,
     such as "my_plugin.qt.widgets") are skipped.
     """
-    if backend != "web":
+    if backend.split(".")[0] != "web":
         return plugins
     out: list[str] = []
     for name in plugins:
@@ -351,10 +352,10 @@ def _get_main_window(backend: str, *args, **kwargs) -> MainWindow:
         from himena.qt import MainWindowQt
 
         return MainWindowQt(*args, **kwargs)
-    elif backend == "web":
+    elif backend.split(".")[0] == "web":
         from himena.web import MainWindowWeb
 
-        return MainWindowWeb(*args, **kwargs)
+        return MainWindowWeb(*args, **kwargs, backend=backend)
     elif backend == "mock":
         from himena.mock import MainWindowMock
 

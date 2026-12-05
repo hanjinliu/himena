@@ -75,6 +75,37 @@ class TabBar(Element, component="components/tabbar.js"):
         _set_prop(self, "current", current)
 
 
+class CommandPalette(Element, component="components/commandpalette.js"):
+    """Command palette: a search box with a list of commands (or choices).
+
+    Each item is `[key, text, tooltip, enabled]`. The "execute" event is emitted with
+    the key of the chosen item, and the "hidden" event when the palette is dismissed.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._props["items"] = []
+        self._props["placeholder"] = ""
+        self._props["title"] = ""
+        self._props["message"] = ""
+        self._props["token"] = 0
+
+    def show(
+        self,
+        items: list[list[Any]],
+        placeholder: str,
+        title: str = "",
+        message: str = "",
+    ) -> None:
+        """Open the palette with the items."""
+        self._props["items"] = items
+        self._props["placeholder"] = placeholder
+        self._props["title"] = title
+        self._props["message"] = message
+        self._props["token"] += 1
+        self.update()
+
+
 class SizeObserver(Element, component="components/sizeobserver.js"):
     """A container that reports its size."""
 

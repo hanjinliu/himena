@@ -96,8 +96,11 @@ def _main(args: HimenaCliNamespace):
 
     # now it's ready to start the GUI
     app_prof = load_app_profile(prof_name, create_default=args.profile is None)
-    if app_prof.backend == "web":
-        return _launch_web(app_prof, args)
+    if app_prof.backend.split(".")[0] == "web":
+        try:
+            return _launch_web(app_prof, args)
+        except KeyboardInterrupt:
+            return print("Server stopped by user.")
     attrs = {
         "print_import_time": args.import_time,
         "host": args.host,
@@ -127,7 +130,7 @@ def _launch_web(prof: "AppProfile", args: HimenaCliNamespace):
         "web_host": args.web_host,
         "web_port": args.web_port,
     }
-    ui, results = _new_window_impl(prof, backend="web", app_attributes=attrs)
+    ui, results = _new_window_impl(prof, backend=prof.backend, app_attributes=attrs)
     if (path := args.abs_path()) is not None:
         ui.read_file(path)
     if args.run is not None:

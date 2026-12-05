@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 from dataclasses import asdict
 from functools import partial
@@ -17,6 +18,8 @@ from nicegui.element import Element
 from nicegui.slot import Slot
 from psygnal import EmitLoopError
 
+from himena._app_model import _formatter
+from himena._app_model.utils import collect_commands
 from himena.consts import MenuId
 from himena.exceptions import Cancelled
 from himena.plugins import AppActionRegistry, _checker
@@ -41,7 +44,14 @@ from himena.web._dialogs import (
     exec_string_input_dialog,
     exec_widget_dialog,
 )
-from himena.web._elements import MenuBar, SizeObserver, SubWindowFrame, TabBar, ToolBar
+from himena.web._elements import (
+    CommandPalette,
+    MenuBar,
+    SizeObserver,
+    SubWindowFrame,
+    TabBar,
+    ToolBar,
+)
 from himena.web._file_dialog import exec_file_dialog
 from himena.web._parametric import WebParametricWidget
 from himena.web.magicgui import _app as _mgui_app
@@ -215,12 +225,12 @@ class WebMainWindow(BackendMainWindow[Element]):
 
     _himena_main_window: MainWindow[Element]
 
-    def __init__(self, app: HimenaApplication):
+    def __init__(self, app: HimenaApplication, backend: str):
         from himena.app import get_event_loop_handler
 
         self._model_app = app
         self._event_loop_handler: _server.WebEventLoopHandler = get_event_loop_handler(
-            backend="web",
+            backend=backend,
             app_name=app.name,
             host=app.attributes.get("web_host", _server.DEFAULT_HOST),
             port=app.attributes.get("web_port", _server.DEFAULT_PORT),
@@ -244,6 +254,8 @@ class WebMainWindow(BackendMainWindow[Element]):
         # popup menus of the sub-window buttons (only one is open at a time)
         self._popup_tree = MenuTree(app)
         self._popup_id = 0
+        # called with the key of the chosen item (None if dismissed)
+        self._palette_callback: Callable[[int | None], Any] | None = None
         self._keymap = keymap_for_app(app)
         self._is_closed = False
         self._last_dialog_widget: Element | None = None
@@ -283,6 +295,7 @@ class WebMainWindow(BackendMainWindow[Element]):
             self._notification_area = ui.element("div").classes(
                 "himena-notification-area"
             )
+            self._command_palette = CommandPalette()
             # widgets live here until they are added to the main window
             self._staging = ui.element("div").classes("hidden")
             self._dialog_host = ui.element("div")
@@ -291,6 +304,8 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._menubar.on_shortcut(self._on_shortcut)
         self._toolbar.on_command(self._on_toolbar_command)
         self._corner_toolbar.on_command(self._on_corner_command)
+        self._command_palette.on("execute", lambda e: self._on_palette_closed(e.args))
+        self._command_palette.on("hidden", lambda: self._on_palette_closed(None))
         self._tabbar.on("select", lambda e: self._on_tab_selected(int(e.args)))
         self._tabbar.on("close", lambda e: self._on_tab_close_requested(int(e.args)))
         self._tabbar.on("rename", lambda e: self._on_tab_renamed(*e.args))
@@ -1189,8 +1204,11 @@ class WebMainWindow(BackendMainWindow[Element]):
         how: ChooseOneString = "buttons",
     ) -> _T | None:
         async def _show():
-            with self._client, self._dialog_host:
-                index = await _choice_dialog(title, message, choices, how)
+            if how == "palette":
+                index = await self._palette_choice(title, message, choices)
+            else:
+                with self._client, self._dialog_host:
+                    index = await _choice_dialog(title, message, choices, how)
             return None if index is None else choices[index][1]
 
         return self._wait_for_dialog(_show)
@@ -1229,12 +1247,77 @@ class WebMainWindow(BackendMainWindow[Element]):
         return self._wait_for_dialog(_show)
 
     def _show_command_palette(self, kind: str) -> None:
-        self._show_notification(
-            "The command palette is not available in the web backend yet.",
-            3.0,
-            "Info",
-            {},
+        self._call_in_gui_thread(self._show_command_palette_impl, kind)
+
+    def _show_command_palette_impl(self, kind: str) -> None:
+        if (spec := _PALETTE_SPECS.get(kind)) is None:  # pragma: no cover
+            raise NotImplementedError(kind)
+        menu_id, exclude, formatter, placeholder = spec
+        app = self._model_app
+        try:
+            menu_items = app.menus.get_menu(menu_id or app.menus.COMMAND_PALETTE_ID)
+        except KeyError:
+            menu_items = []
+        commands = list(
+            {cmd.id: cmd for cmd in collect_commands(app, menu_items, exclude)}.values()
         )
+        ctx = self._context_dict()
+        items = [
+            [
+                i,
+                formatter(cmd),
+                cmd.tooltip or "",
+                int(cmd.enablement is None or _safe_eval(cmd.enablement, ctx)),
+            ]
+            for i, cmd in enumerate(commands)
+        ]
+
+        def _on_chosen(index: int | None):
+            if index is not None:
+                return self._exec_command(commands[index].id)
+
+        self._open_palette(items, placeholder, _on_chosen)
+
+    def _open_palette(
+        self,
+        items: list[list[Any]],
+        placeholder: str,
+        callback: Callable[[int | None], Any],
+        title: str = "",
+        message: str = "",
+    ) -> None:
+        """Open the command palette.
+
+        `callback` is called with the chosen key, or None if the palette is closed
+        without choosing. It may return an awaitable, which is awaited.
+        """
+        if (old := self._palette_callback) is not None:
+            self._palette_callback = None
+            old(None)
+        self._palette_callback = callback
+        self._command_palette.show(items, placeholder, title=title, message=message)
+
+    async def _on_palette_closed(self, key: int | None):
+        if (callback := self._palette_callback) is None:
+            return
+        self._palette_callback = None
+        result = callback(None if key is None else int(key))
+        if inspect.isawaitable(result):
+            await result
+
+    async def _palette_choice(
+        self, title: str, message: str, choices: list[tuple[str, Any]]
+    ) -> int | None:
+        """Let the user choose one of the choices in the command palette."""
+        future: asyncio.Future[int | None] = asyncio.get_running_loop().create_future()
+
+        def _on_chosen(index: int | None):
+            if not future.done():
+                future.set_result(index)
+
+        items = [[i, str(label), "", 1] for i, (label, _) in enumerate(choices)]
+        self._open_palette(items, "Choose one ...", _on_chosen, title, message)
+        return await future
 
     # ------------------------------------------------------------------------------
     # Parametric widgets
@@ -1366,7 +1449,10 @@ async def _choice_dialog(
     choices: list[tuple[str, Any]],
     how: ChooseOneString,
 ) -> int | None:
-    """Show a dialog to choose one of the choices and return the index."""
+    """Show a dialog to choose one of the choices and return the index.
+
+    The "palette" style is shown in the command palette instead (`_palette_choice`).
+    """
     with ui.dialog() as dialog, ui.card().classes("himena-dialog-card"):
         if title:
             ui.label(title).classes("text-bold")
@@ -1383,15 +1469,10 @@ async def _choice_dialog(
                     "flat no-caps"
                 )
         else:
-            # "palette" is shown as a list of buttons, too
-            vertical = how == "palette"
-            row = ui.column() if vertical else ui.row()
-            with row.classes("w-full gap-1" + ("" if vertical else " justify-end")):
+            with ui.row().classes("w-full gap-1 justify-end"):
                 for i, (text, _) in enumerate(choices):
                     btn = ui.button(text, on_click=partial(dialog.submit, i))
-                    btn.props("flat no-caps" + (" align=left" if vertical else ""))
-                    if vertical:
-                        btn.classes("w-full")
+                    btn.props("flat no-caps")
     try:
         return await dialog
     finally:
@@ -1407,6 +1488,25 @@ def _run_and_close(callback: Callable[[], Any], card: Element):
                 card.delete()
 
     return _inner
+
+
+# kind -> (menu ID (None for the command palette menu), excluded command IDs,
+#          formatter of the command title, placeholder)
+_PALETTE_SPECS: dict[str, tuple[str | None, set[str], Callable[[Any], str], str]] = {
+    "general": (
+        None,
+        set(),
+        _formatter.formatter_general,
+        "Search commands by name ...",
+    ),
+    "recent": (
+        MenuId.RECENT_ALL,
+        {"open-recent"},
+        _formatter.formatter_recent,
+        "Open recent file ...",
+    ),
+    "new": (MenuId.FILE_NEW, {"new"}, _formatter.formatter_general, "New ..."),
+}
 
 
 def _menubar_roots(backend: WebMainWindow) -> dict[str, str]:

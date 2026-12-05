@@ -9,6 +9,14 @@ from himena.magicgui._selection import SelectionEdit
 from himena.magicgui._sequences import BaseTupleEdit
 from himena.magicgui._utils import float_to_str, get_colormaps
 from himena.magicgui._value_getter import SliderRangeGetter
+from himena.magicgui._utils import get_magicgui_type_map
+from himena.magicgui._plot_elements import (
+    ColorOrColorCycleEdit,
+    FacePropertyEdit,
+    EdgePropertyEdit,
+    AxisPropertyEdit,
+    DictEdit,
+)
 
 __all__ = [
     "SelectionEdit",
@@ -16,4 +24,10 @@ __all__ = [
     "BaseTupleEdit",
     "float_to_str",
     "get_colormaps",
+    "get_magicgui_type_map",
+    "ColorOrColorCycleEdit",
+    "FacePropertyEdit",
+    "EdgePropertyEdit",
+    "AxisPropertyEdit",
+    "DictEdit",
 ]

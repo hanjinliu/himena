@@ -42,7 +42,10 @@ def install_plugins(
         print("  Plugin import time ")
         print("======================")
     # the mock backend uses the plugins for Qt
-    impl_backend = "web" if backend == "web" else "qt"
+    if backend in ("qt", "mock"):
+        impl_backend = "qt"
+    else:
+        impl_backend = backend
     for name in plugins:
         if (name, impl_backend) in reg._installed_plugin_keys:
             continue
@@ -96,11 +99,12 @@ def _install_one(
             if mod_namespace is None:
                 return None
             if (impls := mod_namespace.get(BACKEND_IMPL_VARIABLE)) is not None:
-                if (impl_name := impls.get(backend)) is None:
+                backend_group = backend.split(".")[0]
+                if (impl_name := impls.get(backend_group)) is None:
                     _LOGGER.info(
                         "Plugin %r is not implemented for the %s backend.",
                         name,
-                        backend,
+                        backend_group,
                     )
                     return None
                 mod_namespace = _import_plugin_module(impl_name)

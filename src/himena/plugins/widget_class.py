@@ -94,7 +94,7 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
                     f"{existing_class}; you must assign a unique ID for each class."
                 )
         _WIDGET_ID_TO_WIDGET_CLASS[widget_id] = wcls
-        if backend == "web":
+        if backend.split(".")[0] == "web":
             from himena.web.registry import register_widget_class as _register
         else:
             from himena.qt import register_widget_class as _register

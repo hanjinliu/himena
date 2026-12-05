@@ -215,7 +215,7 @@ class AppProfile(BaseModel):
         description="Version of this profile created.",
         frozen=True,
     )
-    backend: Literal["qt", "web"] = Field(
+    backend: str = Field(
         default="qt",
         description="GUI backend of the application. Fixed when the profile is created.",
         frozen=True,
@@ -393,16 +393,17 @@ def new_app_profile(name: str, backend: Literal["qt", "web"] = "qt") -> AppProfi
     return profile
 
 
-def parse_profile_spec(spec: str) -> tuple[str, Literal["qt", "web"]]:
+def parse_profile_spec(spec: str) -> tuple[str, Literal["qt", "web", "web.native"]]:
     """Parse "name[backend]" (such as "myprof[web]") into the name and the backend.
 
     The backend is "qt" if not given.
     """
+    _allowed = ("qt", "web", "web.native")
     if match := re.fullmatch(r"(.*)\[([^\[\]]*)\]", spec.strip()):
         name, backend = match.group(1).strip(), match.group(2).strip().lower()
-        if backend not in ("qt", "web"):
+        if backend not in _allowed:
             raise ValueError(
-                f"Unknown backend {backend!r} in {spec!r}. Must be 'qt' or 'web'."
+                f"Unknown backend {backend!r} in {spec!r}. Must be one of {_allowed}."
             )
         return name, backend
     return spec.strip(), "qt"

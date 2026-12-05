@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
+import sys
 from typing import TYPE_CHECKING, Any, Callable
 
 from himena.app import EventLoopHandler
@@ -135,6 +137,7 @@ class WebEventLoopHandler(EventLoopHandler):
         self._page_path = "/"
         self._open_browser = True
         self._is_running = False
+        self._is_native = False
 
     @classmethod
     def create(cls, name: str, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT):
@@ -155,21 +158,29 @@ class WebEventLoopHandler(EventLoopHandler):
 
     def run_app(self):
         """Start the NiceGUI server and block until it stops."""
-        from nicegui import ui
+        from nicegui import app, ui
 
         if self._is_running or gui_loop() is not None:
             return None
         self._is_running = True
+        if self._is_native:
+            icon = _native_icon_path()
+            # NiceGUI sets the favicon as the window icon only on Windows. pywebview
+            # also reads this argument (GTK, Qt and WinForms).
+            app.native.start_args.setdefault("icon", str(icon))
+        else:
+            icon = _icon_path()
         try:
             ui.run(
                 host=self._web_host,
                 port=self._web_port,
                 title="himena",
-                favicon=_icon_path(),
+                favicon=icon,
                 reload=False,
                 show=self._page_path if self._open_browser else False,
                 show_welcome_message=True,
                 reconnect_timeout=_RECONNECT_TIMEOUT_FOREVER,
+                native=self._is_native,
             )
         finally:
             self._is_running = False
@@ -178,7 +189,33 @@ class WebEventLoopHandler(EventLoopHandler):
         """Nothing to do; updates are sent by the server loop."""
 
 
-def _icon_path():
-    from pathlib import Path
+class WebNativeEventLoopHandler(WebEventLoopHandler):
+    """Event loop handler that runs the NiceGUI server in native mode."""
 
-    return Path(__file__).parent.parent / "resources" / "icon.svg"
+    @classmethod
+    def create(cls, name: str, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT):
+        if name not in cls._web_instances:
+            self = cls(name, host, port)
+            self._is_native = True
+            cls._web_instances[name] = self
+        return cls._web_instances[name]
+
+
+_RESOURCES = Path(__file__).parent.parent / "resources"
+
+
+def _icon_path() -> Path:
+    """Path of the icon of the browser tab."""
+    return _RESOURCES / "icon.svg"
+
+
+def _native_icon_path() -> Path:
+    """Path of the icon of the native window.
+
+    The window icon cannot be an SVG file. On Windows, it must be an ICO file, because
+    both NiceGUI (`LoadImageW` of the Win32 API) and pywebview (WinForms) read it as an
+    icon file.
+    """
+    if sys.platform == "win32":
+        return _RESOURCES / "icon.ico"
+    return _RESOURCES / "icon-96x96.png"
