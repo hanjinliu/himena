@@ -26,6 +26,11 @@ from himena_builtins.qt.widgets._table_components import (
     QToolButtonGroup,
 )
 from himena_builtins.qt.widgets._shared import spacer_widget, index_contains
+from himena_builtins._table_utils import (
+    dict_to_array as _dict_to_array,
+    array_like_to_array as _array_like_to_array,
+    size_to_shrink as _size_to_shrink,
+)
 from himena.utils.collections import UndoRedoStack
 from himena.utils import proxy
 
@@ -83,7 +88,7 @@ class ReshapeAction(TableAction):
         elif r_old < r_new and c_old < c_new:
             table.array_expand(r_new, c_new)
         elif r_old > r_new and c_old > c_new:
-            table.array_shrink(r_new, r_new)
+            table.array_shrink(r_new, c_new)
         else:
             raise ValueError(
                 f"This reshape ({self.old} -> {self.new}) is not supported."
@@ -997,38 +1002,6 @@ def char_arange(start: int, stop: int | None = None):
         return np.array(LONGEST[start:stop], dtype="<U4")
     LONGEST = np.append(LONGEST, np.fromiter(_iter_char(nmax, stop), dtype="<U4"))
     return LONGEST[start:].copy()
-
-
-def _dict_to_array(value: dict[str, str]) -> np.ndarray:
-    keys = list(value.keys())
-    values = list(value.values())
-    max_column_length = max(len(k) for k in values)
-    arr = np.zeros((max_column_length + 1, len(keys)), dtype=np.dtypes.StringDType())
-    arr[0, :] = keys
-    for i, column in enumerate(values):
-        arr[1:, i] = column
-    return arr
-
-
-def _array_like_to_array(value) -> np.ndarray:
-    table = np.asarray(value, dtype=np.dtypes.StringDType())
-    if table.ndim < 2:
-        table = table.reshape(-1, 1)
-    return table
-
-
-def _size_to_shrink(proj: NDArray[np.intp]) -> int:
-    """Determine the number of rows/columns array should be shrunk to.
-
-    >>> _num_to_shrink(np.array([4, 3, 0, 0]))  # 2
-    >>> _num_to_shrink(np.array([4, 3, 6, 0]))  # 3
-    >>> _num_to_shrink(np.array([4, 3]))  # 2
-    """
-    _len = proj.size
-    for i in range(_len - 1, -1, -1):
-        if proj[i] != 0:
-            return i + 1
-    return _len
 
 
 @dataclass

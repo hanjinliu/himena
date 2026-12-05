@@ -595,3 +595,255 @@ body {
 .himena-text-edit .nicegui-codemirror {
   height: auto;
 }
+
+/* ---------------- dialogs ---------------- */
+
+.himena-dialog-card {
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+  min-width: 320px;
+  max-width: 80vw;
+}
+
+.himena-dialog-message {
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.himena-file-dialog-card {
+  width: 760px;
+  max-width: 92vw !important;
+  height: 520px;
+  max-height: 90vh;
+  padding: 10px;
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+}
+
+.himena-file-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  font-size: 13px;
+}
+
+.himena-file-dialog-caption {
+  font-weight: bold;
+}
+
+.himena-file-dialog-pathbar,
+.himena-file-dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.himena-file-dialog-buttons {
+  justify-content: flex-end;
+}
+
+.himena-file-dialog input,
+.himena-file-dialog select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 4px;
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+  font: inherit;
+  outline: none;
+}
+
+.himena-file-dialog input:focus,
+.himena-file-dialog select:focus {
+  border-color: var(--himena-highlight-strong);
+}
+
+.himena-file-dialog-path,
+.himena-file-dialog-filename {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.himena-file-dialog-filter {
+  max-width: 40%;
+}
+
+.himena-file-dialog-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  color: inherit;
+}
+
+.himena-file-dialog-tool svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.himena-file-dialog-tool:hover:not(:disabled) {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-file-dialog-tool:disabled {
+  opacity: 0.4;
+}
+
+.himena-file-dialog-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.himena-file-dialog-places {
+  flex: none;
+  width: 130px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border-right: 1px solid var(--himena-foreground-dim);
+  background-color: var(--himena-background-dim);
+}
+
+.himena-file-dialog-place {
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.himena-file-dialog-place:hover,
+.himena-file-dialog-place.himena-active {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-file-dialog-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  outline: none;
+  user-select: none;
+}
+
+.himena-file-dialog-row {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.himena-file-dialog-row:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-file-dialog-row.himena-selected {
+  background-color: var(--himena-highlight);
+}
+
+.himena-file-dialog-list:focus .himena-file-dialog-row.himena-selected {
+  background-color: var(--himena-highlight-strong);
+}
+
+.himena-file-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: bold;
+  background-color: var(--himena-background-dim);
+  border-bottom: 1px solid var(--himena-foreground-dim);
+}
+
+.himena-file-dialog-header:hover {
+  background-color: var(--himena-background-dim);
+}
+
+.himena-file-dialog-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.himena-file-dialog-size {
+  flex: none;
+  width: 80px;
+  text-align: right;
+  padding-right: 12px;
+}
+
+.himena-file-dialog-time {
+  flex: none;
+  width: 130px;
+}
+
+.himena-file-dialog-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.himena-file-dialog-icon.himena-folder {
+  fill: var(--himena-highlight);
+}
+
+.himena-file-dialog-empty {
+  padding: 16px;
+  opacity: 0.6;
+}
+
+.himena-file-dialog-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+}
+
+.himena-file-dialog-message > span {
+  flex: 1 1 auto;
+}
+
+.himena-file-dialog-message.himena-error {
+  color: #d32f2f;
+}
+
+.himena-file-dialog-button {
+  min-width: 80px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 4px;
+  color: inherit;
+}
+
+.himena-file-dialog-button:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-file-dialog-button.himena-primary {
+  border-color: var(--himena-highlight-strong);
+  background-color: var(--himena-highlight);
+}

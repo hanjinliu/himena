@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
+from functools import partial
 import inspect
 import logging
 from pathlib import Path
@@ -32,8 +33,9 @@ from himena.types import (
 from himena.utils.app import iter_root_menu_ids
 from himena.widgets import BackendMainWindow
 from himena.widgets._wrapper import WidgetWrapper, _split_interface_and_frontend
-from himena.web import _server
+from himena.web import _modal, _server
 from himena.web._elements import MenuBar, SizeObserver, SubWindowFrame, TabBar, ToolBar
+from himena.web._file_dialog import exec_file_dialog
 from himena.web._menus import MenuTree, keymap_for_app, _safe_eval
 from himena.web.registry import list_widget_class
 
@@ -52,9 +54,10 @@ TITLE_BAR_HEIGHT = 23
 MINIMIZED_WIDTH = 180
 _DEFAULT_AREA_SIZE = (800, 600)
 _DEFAULT_PANEL_SIZE = {"left": 280, "right": 360, "top": 200, "bottom": 240}
-_NO_DIALOG_MESSAGE = (
-    "Dialogs that block the program until the user responds are not supported in the "
-    "web backend yet."
+_NO_DIALOG_MESSAGE = "This dialog is not supported in the web backend yet."
+_DIALOG_OUTSIDE_COMMAND_MESSAGE = (
+    "In the web backend, dialogs that wait for the user can only be opened from "
+    "commands (menus, toolbar buttons and keyboard shortcuts)."
 )
 _NO_PARAMETRIC_MESSAGE = (
     "Parametric widgets (GUIs generated from function signatures) are not supported "
@@ -359,19 +362,19 @@ class WebMainWindow(BackendMainWindow[Element]):
     def _on_menus_changed(self, changed_ids: set[str]):
         self._call_in_gui_thread(self._rebuild_menus)
 
-    def _on_menubar_command(self, key: int):
+    async def _on_menubar_command(self, key: int):
         if command_id := self._menu_tree.command_id(key):
-            self._exec_command(command_id)
+            await self._exec_command(command_id)
 
-    def _on_toolbar_command(self, key: int):
+    async def _on_toolbar_command(self, key: int):
         if command_id := self._toolbar_tree.command_id(key):
-            self._exec_command(command_id)
+            await self._exec_command(command_id)
 
-    def _on_corner_command(self, key: int):
+    async def _on_corner_command(self, key: int):
         if command_id := self._corner_tree.command_id(key):
-            self._exec_command(command_id)
+            await self._exec_command(command_id)
 
-    def _on_shortcut(self, key: str):
+    async def _on_shortcut(self, key: str):
         ctx = self._context_dict()
         for command_id, when in self._keymap.get(key, []):
             if when is not None and not _safe_eval(when, ctx):
@@ -383,9 +386,13 @@ class WebMainWindow(BackendMainWindow[Element]):
                 and not _safe_eval(action.enablement, ctx)
             ):
                 continue
-            return self._exec_command(command_id)
+            return await self._exec_command(command_id)
 
-    def _exec_command(self, command_id: str) -> None:
+    async def _exec_command(self, command_id: str) -> None:
+        # Run in a worker so that the command can wait for dialogs (see `_modal`).
+        await _modal.run_with_dialogs(lambda: self._exec_command_sync(command_id))
+
+    def _exec_command_sync(self, command_id: str) -> None:
         with self._in_staging():
             try:
                 self._model_app.commands.execute_command(command_id).result()
@@ -1078,6 +1085,12 @@ class WebMainWindow(BackendMainWindow[Element]):
         dialog.delete()
         return bool(result)
 
+    def _wait_for_dialog(self, show: Callable[[], Any]) -> Any:
+        """Show a dialog from a command and wait for the result."""
+        if not _modal.can_wait_for_dialog():
+            raise NotImplementedError(_DIALOG_OUTSIDE_COMMAND_MESSAGE)
+        return _modal.wait_for_dialog(show)
+
     def _open_file_dialog(
         self,
         mode,
@@ -1086,7 +1099,17 @@ class WebMainWindow(BackendMainWindow[Element]):
         caption=None,
         start_path=None,
     ):
-        raise NotImplementedError(_NO_DIALOG_MESSAGE)
+        async def _show():
+            with self._client, self._dialog_host:
+                return await exec_file_dialog(
+                    mode,
+                    caption=caption,
+                    start_path=start_path,
+                    allowed_extensions=allowed_extensions,
+                    extension_default=extension_default,
+                )
+
+        return self._wait_for_dialog(_show)
 
     def _request_choice_dialog(
         self,
@@ -1095,7 +1118,12 @@ class WebMainWindow(BackendMainWindow[Element]):
         choices: list[tuple[str, _T]],
         how: ChooseOneString = "buttons",
     ) -> _T | None:
-        raise NotImplementedError(_NO_DIALOG_MESSAGE)
+        async def _show():
+            with self._client, self._dialog_host:
+                index = await _choice_dialog(title, message, choices, how)
+            return None if index is None else choices[index][1]
+
+        return self._wait_for_dialog(_show)
 
     def _request_user_string_input_dialog(
         self,
@@ -1173,7 +1201,8 @@ class WebMainWindow(BackendMainWindow[Element]):
 
     def _set_clipboard_data(self, data: ClipboardDataModel) -> None:
         self._clipboard = data.model_copy()
-        if data.text is not None:
+        # the browser clipboard can only be written while the server is running
+        if data.text is not None and _server.gui_loop() is not None:
             self._call_in_gui_thread(ui.clipboard.write, data.text)
 
     def _screenshot(self, target: str):
@@ -1190,6 +1219,44 @@ def _assert_element(widget, action: str) -> None:
             f"{type(widget)!r}. If this is a Qt widget, it cannot be shown in the web "
             "backend."
         )
+
+
+async def _choice_dialog(
+    title: str,
+    message: str,
+    choices: list[tuple[str, Any]],
+    how: ChooseOneString,
+) -> int | None:
+    """Show a dialog to choose one of the choices and return the index."""
+    with ui.dialog() as dialog, ui.card().classes("himena-dialog-card"):
+        if title:
+            ui.label(title).classes("text-bold")
+        if message:
+            ui.html(message).classes("himena-dialog-message")
+        if how == "radiobuttons":
+            options = {i: text for i, (text, _) in enumerate(choices)}
+            radio = ui.radio(options, value=0 if choices else None)
+            with ui.row().classes("w-full justify-end gap-1"):
+                ui.button("OK", on_click=lambda: dialog.submit(radio.value)).props(
+                    "flat no-caps"
+                )
+                ui.button("Cancel", on_click=lambda: dialog.submit(None)).props(
+                    "flat no-caps"
+                )
+        else:
+            # "palette" is shown as a list of buttons, too
+            vertical = how == "palette"
+            row = ui.column() if vertical else ui.row()
+            with row.classes("w-full gap-1" + ("" if vertical else " justify-end")):
+                for i, (text, _) in enumerate(choices):
+                    btn = ui.button(text, on_click=partial(dialog.submit, i))
+                    btn.props("flat no-caps" + (" align=left" if vertical else ""))
+                    if vertical:
+                        btn.classes("w-full")
+    try:
+        return await dialog
+    finally:
+        dialog.delete()
 
 
 def _run_and_close(callback: Callable[[], Any], card: Element):

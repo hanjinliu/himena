@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal
 import warnings
 import weakref
 from qtpy import QtWidgets as QtW
@@ -12,6 +12,7 @@ from himena.standards.model_meta import TableMeta
 from himena.qt._qfinderwidget import QTableFinderWidget
 from himena.utils import proxy
 from himena.utils.misc import is_absolute_file_path_string, is_url_string
+from himena_builtins._table_utils import parse_string  # noqa: F401
 from ._selection_model import SelectionModel, Index
 from ._header import QVerticalHeaderView, QHorizontalHeaderView
 
@@ -609,17 +610,3 @@ FLAGS = (
     | Qt.ItemFlag.ItemIsSelectable
     | Qt.ItemFlag.ItemIsEditable
 )
-
-
-def parse_string(value: str, dtype_kind: str) -> Any:
-    if dtype_kind in "iu":
-        return int(value)
-    if dtype_kind == "f":
-        return float(value)
-    if dtype_kind == "b":
-        return bool(value)
-    if dtype_kind == "c":
-        return complex(value)
-    if dtype_kind == "S":
-        return value.encode()
-    return value
