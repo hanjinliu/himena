@@ -472,3 +472,102 @@ def test_array_view(web_ui):
 
     win4 = web_ui.add_object(np.arange(5), type=StandardType.ARRAY)
     assert win4.widget._table.data_shape == (5, 1)
+
+
+def _mouse(canvas, kind, x, y, buttons):
+    canvas._on_message(
+        _Event(
+            {
+                "type": kind,
+                "x": x,
+                "y": y,
+                "button": 0,
+                "buttons": buttons,
+                "modifiers": [],
+            }
+        )
+    )
+
+
+def test_plot_widget(web_ui):
+    pytest.importorskip("matplotlib")
+    from himena.standards import plotting as hplt
+    from himena_builtins.web.plot._canvas import WebModelMatplotlibCanvas
+
+    fig = hplt.figure()
+    fig.plot([0, 1, 2], [3, 1, 2])
+    fig.x.label = "x"
+    win = web_ui.add_object(fig, type=StandardType.PLOT, title="plot")
+    widget = win.widget
+    assert isinstance(widget, WebModelMatplotlibCanvas)
+    canvas = widget.canvas
+    assert canvas.mode == "PAN"  # pan mode by default
+
+    # the browser reports its pixel ratio and size
+    msg = {"type": "set_device_pixel_ratio", "device_pixel_ratio": 2}
+    canvas._on_message(_Event(msg))
+    canvas._on_message(_Event({"type": "resize", "width": 400, "height": 300}))
+    assert list(widget.figure.bbox.size) == [800, 600]
+
+    # drag to pan
+    ax = widget.figure.axes[0]
+    xlim = ax.get_xlim()
+    _mouse(canvas, "button_press", 400, 300, 1)
+    _mouse(canvas, "motion_notify", 500, 300, 1)
+    _mouse(canvas, "button_release", 500, 300, 0)
+    assert ax.get_xlim()[0] < xlim[0]
+    assert canvas.history == (True, False)
+    canvas.toolbar.home()
+    assert ax.get_xlim() == pytest.approx(xlim)
+
+    canvas.toolbar.zoom()
+    assert canvas.mode == "ZOOM"
+    n = canvas._props["drawRequest"]
+    canvas.draw_idle()
+    assert canvas._props["drawRequest"] == n + 1
+    assert canvas.to_png().startswith(b"\x89PNG")
+
+    model = win.to_model()
+    assert isinstance(model.value, hplt.SingleAxes)
+    assert model.value.x.label == "x"
+
+    fig3d = hplt.figure_3d()
+    fig3d.axes.scatter([0, 1], [0, 1], [0, 1])
+    win3d = web_ui.add_object(fig3d, type=StandardType.PLOT)
+    assert win3d.widget.canvas.mode == ""  # dragging rotates 3D axes
+
+
+def test_plot_stack_widget(web_ui):
+    pytest.importorskip("matplotlib")
+    from himena.standards import plotting as hplt
+    from himena_builtins.web.plot._canvas import WebModelMatplotlibCanvasStack
+
+    stack = hplt.figure_stack(3, multi_dims="t")
+    for i in range(3):
+        stack[i].plot([0, 1, 2], [i, i + 1, i + 2])
+    win = web_ui.add_object(stack, type=StandardType.PLOT_STACK)
+    widget = win.widget
+    assert isinstance(widget, WebModelMatplotlibCanvasStack)
+    assert widget.current_index() == (0,)
+    widget.set_current_index((2,))
+    lines = widget.figure.axes[0].lines
+    assert [line.get_ydata().tolist() for line in lines] == [[2, 3, 4]]
+    assert isinstance(win.to_model().value, hplt.SingleStackedAxes)
+
+
+def test_matplotlib_figure(web_ui):
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+    from matplotlib._pylab_helpers import Gcf
+
+    from himena_builtins.web.plot import _canvas
+    from himena_builtins.web.plot._canvas import WebMatplotlibCanvas
+
+    fig = plt.figure()
+    plt.plot([0, 1], [1, 0])
+    _canvas.show()  # plt.show() of the backend
+    win = web_ui.tabs.current()[-1]
+    assert isinstance(win.widget, WebMatplotlibCanvas)
+    assert win.widget.figure is fig
+    assert win.to_model().value is fig
+    assert not Gcf.get_all_fig_managers()

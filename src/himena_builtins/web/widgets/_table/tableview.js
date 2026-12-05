@@ -7,6 +7,10 @@
 // The selection is owned by this component while the user interacts with it, and is
 // reported to the server by the "selection" event. The server can set it by updating
 // the `selection` prop (its `n` must change).
+//
+// The keyboard focus is always in a text input placed on the current cell. It is
+// transparent until a character is typed (or an IME starts composing), so that typing
+// starts editing the cell directly, like spreadsheet applications.
 
 const STYLE_ID = "himena-table-style";
 const HEADER_HEIGHT = 20;
@@ -89,6 +93,9 @@ const CSS = `
   color: var(--himena-foreground); background-color: var(--himena-background);
   border: 2px solid var(--himena-base-color);
 }
+.himena-table-editor.himena-idle {
+  opacity: 0; z-index: 0; pointer-events: none; caret-color: transparent;
+}
 .himena-table-menu {
   position: fixed; z-index: 9000; min-width: 160px; padding: 4px 0;
   font-size: 13px; border-radius: 6px;
@@ -102,12 +109,6 @@ const CSS = `
 .himena-table-menu-separator {
   height: 1px; margin: 4px 0; background-color: var(--himena-foreground-dim);
 }
-.himena-table-tool-group {
-  display: flex; gap: 1px; padding: 0 2px;
-  border-left: 1px solid var(--himena-foreground-dim);
-}
-.himena-table-tool { min-width: 24px !important; min-height: 24px !important; padding: 0 !important; }
-.himena-table-tool .himena-toolbar-icon { width: 18px; height: 18px; }
 .himena-selection-range { width: 110px; font-size: 12px; }
 .himena-selection-range .q-field__control,
 .himena-selection-range .q-field__native { min-height: 24px; height: 24px; color: var(--himena-foreground); }
@@ -196,7 +197,8 @@ export default {
       current: [0, 0],
       anchor: [0, 0],
       localWidths: { ...(this.colWidths || {}) },
-      editing: null, // {r, c, text, original}
+      editing: null, // {r, c, original, mode}; mode is "enter" (typed) or "edit" (F2)
+      inputText: "", // text of the input (empty while not editing)
       menuPos: null, // [x, y]
     };
   },
@@ -204,8 +206,6 @@ export default {
     <div
       ref="root"
       :class="['himena-table', {'himena-monospace': monospace}]"
-      tabindex="0"
-      @keydown="onKeyDown"
       @paste="onPaste"
       @contextmenu.prevent
     >
@@ -264,14 +264,18 @@ export default {
             ></div>
             <div v-if="currentBox" class="himena-table-current" :style="currentBox"></div>
             <input
-              v-if="editing"
               ref="editor"
-              v-model="editing.text"
-              class="himena-table-editor"
+              v-model="inputText"
+              :class="['himena-table-editor', {'himena-idle': !editing}]"
               :style="editorStyle"
+              :readonly="!editable"
+              :data-himena-keys="editing ? null : 'widget'"
               spellcheck="false"
-              @keydown="onEditorKeyDown"
-              @blur="commitEdit()"
+              autocomplete="off"
+              @keydown="onInputKeyDown"
+              @input="onInput"
+              @compositionstart="onCompositionStart"
+              @blur="onInputBlur"
               @mousedown.stop
             />
           </div>
@@ -445,11 +449,12 @@ export default {
       return this.rectStyle(r, r + 1, c, c + 1);
     },
     editorStyle() {
-      if (!this.editing) return {};
-      const { r, c } = this.editing;
-      const style = this.rectStyle(r, r + 1, c, c + 1);
-      style.minWidth = style.width;
-      return style;
+      // on the cell being edited, or on the current cell while not editing
+      const [r, c] = this.editing ? [this.editing.r, this.editing.c] : this.current;
+      if (r < 0 || c < 0 || r >= this.nRows || c >= this.nCols) {
+        return { left: "0px", top: "0px", width: "1px", height: "1px" };
+      }
+      return this.rectStyle(r, r + 1, c, c + 1);
     },
   },
   watch: {
@@ -650,7 +655,7 @@ export default {
     },
     selectAll() {
       if (this.nRows === 0 || this.nCols === 0) return;
-      this.$refs.root.focus();
+      this.focusInput();
       this.ranges = [[0, this.nRows, 0, this.nCols]];
       this.emitSelection();
     },
@@ -668,7 +673,7 @@ export default {
       if (this.editing) this.commitEdit();
       if (e.button !== 0) return;
       e.preventDefault();
-      this.$refs.root.focus();
+      this.focusInput();
       const [r, c] = this.cellAt(e.clientX, e.clientY);
       if (e.shiftKey) {
         this.extendTo(r, c);
@@ -687,7 +692,7 @@ export default {
     onHeaderDown(e, axis, i) {
       if (e.button !== 0) return;
       if (this.editing) this.commitEdit();
-      this.$refs.root.focus();
+      this.focusInput();
       const select = (j, extend) => {
         if (axis === "col") {
           const lo = extend ? Math.min(this.anchor[1], j) : j;
@@ -764,7 +769,7 @@ export default {
     onBodyDoubleClick(e) {
       const [r, c] = this.cellAt(e.clientX, e.clientY);
       this.setSingle(r, c);
-      this.startEdit(null);
+      this.startEdit();
     },
     onContextMenu(e) {
       const [r, c] = this.cellAt(e.clientX, e.clientY);
@@ -773,7 +778,7 @@ export default {
         this.setSingle(r, c);
         this.emitSelection();
       }
-      this.$refs.root.focus();
+      this.focusInput();
       if (this.menu && this.menu.length) {
         this.menuPos = [e.clientX, e.clientY];
         this.$nextTick(() => this.fitMenu());
@@ -790,7 +795,7 @@ export default {
     },
     onMenuClick(k) {
       this.menuPos = null;
-      this.$refs.root.focus();
+      this.focusInput();
       if (k === "paste") {
         // the browser may ask the user for the permission to read the clipboard
         navigator.clipboard
@@ -812,20 +817,21 @@ export default {
       this.$emit("command", k);
     },
     // ------------------------------------------------------------------ keyboard
-    onKeyDown(e) {
-      if (this.editing) {
-        // keys typed before the editor is focused (fast typing) are not lost
-        if (e.target === this.$refs.root) {
-          if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            this.editing.text += e.key;
-            e.preventDefault();
-            e.stopPropagation();
-          } else if (["Enter", "Tab", "Escape"].includes(e.key)) {
-            this.onEditorKeyDown(e);
-          }
-        }
+    focusInput() {
+      const input = this.$refs.editor;
+      if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+    },
+    onInputKeyDown(e) {
+      if (e.isComposing || e.keyCode === 229) {
+        // an IME is converting the text; Enter and arrows are for the IME
+        e.stopPropagation();
         return;
       }
+      if (this.editing) this.onEditorKeyDown(e);
+      else this.onKeyDown(e);
+    },
+    // keys while not editing
+    onKeyDown(e) {
       const ctrl = e.ctrlKey || e.metaKey;
       const handled = () => {
         e.preventDefault();
@@ -870,7 +876,7 @@ export default {
         return handled();
       }
       if (e.key === "F2") {
-        this.startEdit(null);
+        this.startEdit();
         return handled();
       }
       if (ctrl && !e.altKey) {
@@ -906,10 +912,9 @@ export default {
         this.sendCommand("delete");
         return handled();
       }
-      if (!e.altKey && e.key.length === 1 && this.editable) {
-        // start editing with the typed character
-        this.startEdit(e.key);
-        return handled();
+      if (e.key.length === 1 && !ctrl) {
+        // the character goes into the input, which starts editing (see `onInput`)
+        e.stopPropagation();
       }
     },
     onPaste(e) {
@@ -922,30 +927,56 @@ export default {
       this.$emit("paste", text);
     },
     // ------------------------------------------------------------------- editing
-    startEdit(initial) {
-      if (!this.editable) return;
+    // Start editing the current cell. If `text` is null, the text of the input is kept
+    // (an IME is composing it).
+    beginEdit(mode, text) {
+      if (!this.editable) return false;
       const [r, c] = this.current;
-      if (r < 0 || c < 0 || r >= this.nRows || c >= this.nCols) return;
-      const original = this.cellText(r, c);
-      this.editing = { r, c, text: initial === null ? original : initial, original };
+      if (r < 0 || c < 0 || r >= this.nRows || c >= this.nCols) return false;
+      this.editing = { r, c, original: this.cellText(r, c), mode };
+      if (text !== null) this.inputText = text;
       this.scrollToCell(r, c);
+      return true;
+    },
+    // F2 or double click: edit the text of the cell
+    startEdit() {
+      const [r, c] = this.current;
+      if (!this.beginEdit("edit", this.cellText(r, c))) return;
       this.$nextTick(() => {
         const input = this.$refs.editor;
         if (!input) return;
-        input.focus();
-        if (initial === null) input.select();
+        this.focusInput();
+        input.select();
       });
+    },
+    onInput(e) {
+      if (this.editing) return;
+      if (!this.beginEdit("enter", e.target.value)) {
+        this.inputText = "";
+        e.target.value = "";
+      }
+    },
+    onCompositionStart() {
+      if (!this.editing) this.beginEdit("enter", null);
+    },
+    onInputBlur() {
+      if (this.editing) this.commitEdit();
     },
     commitEdit(cancel = false) {
       const ed = this.editing;
       if (!ed) return;
+      const input = this.$refs.editor;
+      const text = input ? input.value : this.inputText;
       this.editing = null;
-      if (!cancel && ed.text !== ed.original) {
-        this._cache.set(ed.r * KEY_SCALE + ed.c, ed.text);
+      this.inputText = "";
+      if (input) input.value = "";
+      if (!cancel && text !== ed.original) {
+        this._cache.set(ed.r * KEY_SCALE + ed.c, text);
         this.tick++;
-        this.$emit("edit", [ed.r, ed.c, ed.text]);
+        this.$emit("edit", [ed.r, ed.c, text]);
       }
     },
+    // keys while editing
     onEditorKeyDown(e) {
       const ctrl = e.ctrlKey || e.metaKey;
       // keys for editing the text are not passed to the main window
@@ -956,16 +987,28 @@ export default {
         this.commitEdit();
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      const ed = this.editing;
+      const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+      // Up/Down always leave the cell. Left/Right leave the cell if the editing was
+      // started by typing; after F2 or double click, they move the caret.
+      const leave =
+        e.key in arrows &&
+        !ctrl &&
+        !e.altKey &&
+        (ed.mode === "enter" || e.key === "ArrowUp" || e.key === "ArrowDown");
+      if (e.key === "Enter" || e.key === "Tab" || leave) {
         e.preventDefault();
         this.commitEdit();
-        this.$refs.root.focus();
         if (e.key === "Enter") this.move(e.shiftKey ? -1 : 1, 0, false);
-        else this.move(0, e.shiftKey ? -1 : 1, false);
+        else if (e.key === "Tab") this.move(0, e.shiftKey ? -1 : 1, false);
+        else this.move(arrows[e.key][0], arrows[e.key][1], e.shiftKey);
       } else if (e.key === "Escape") {
         e.preventDefault();
         this.commitEdit(true);
-        this.$refs.root.focus();
+      } else if (e.key === "F2") {
+        // switch between moving the caret and leaving the cell with Left/Right
+        e.preventDefault();
+        ed.mode = ed.mode === "enter" ? "edit" : "enter";
       }
     },
   },

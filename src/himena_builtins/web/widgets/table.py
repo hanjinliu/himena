@@ -74,7 +74,15 @@ class WebSpreadsheet(ui.element):
     - `Ctrl+Z`: Undo the last action.
     - `Ctrl+Y`: Redo the last undone action.
     - `Ctrl+A`: Select all cells.
-    - `F2`: Start editing the current cell.
+    - Type characters to start editing the current cell (input methods are supported).
+    - `F2`: Start editing the current cell with its text.
+
+    While editing a cell:
+
+    - `Enter`, `Tab` (`Shift` to go back), `↑`, `↓`: Finish editing and move.
+    - `←`, `→`: Finish editing and move if the editing was started by typing. Otherwise
+      they move the caret (`F2` switches the behavior).
+    - `Esc`: Cancel editing.
 
     ## Mouse Interaction
 

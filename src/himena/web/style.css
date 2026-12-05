@@ -847,3 +847,26 @@ body {
   border-color: var(--himena-highlight-strong);
   background-color: var(--himena-highlight);
 }
+
+/* ------------------------------------------------------------------------------------
+ * tool buttons in the control widgets of the builtin widgets
+ * ---------------------------------------------------------------------------------- */
+
+.himena-table-tool-group {
+  display: flex;
+  gap: 1px;
+  padding: 0 2px;
+  border-left: 1px solid var(--himena-foreground-dim);
+}
+.himena-table-tool {
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+}
+.himena-table-tool .himena-toolbar-icon {
+  width: 18px;
+  height: 18px;
+}
+.himena-table-tool.himena-tool-active {
+  background-color: var(--himena-highlight-dim);
+}

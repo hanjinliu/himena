@@ -11,12 +11,12 @@ from himena.consts import StandardType
 from himena.style import Theme
 from himena.standards import plotting as hplt
 from himena.standards.model_meta import DimAxis
-from himena_builtins.qt.plot._conversion import (
+from himena_builtins._mpl import (
+    MatplotlibCanvasConfigs,
     convert_plot_layout,
-    update_model_axis_by_mpl,
     convert_plot_model,
+    update_model_axis_by_mpl,
 )
-from himena_builtins.qt.plot._config import MatplotlibCanvasConfigs
 from himena_builtins.qt.widgets._dim_sliders import QDimsSlider
 
 TIGHT_LAYOUT_PAD = 1.02

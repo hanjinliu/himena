@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from functools import lru_cache
 from typing import Any, Callable, Iterable, Sequence
 
@@ -319,14 +320,20 @@ def menu_item(key: str, title: str, enabled: bool = True) -> dict[str, Any]:
 MENU_SEPARATOR = {"t": "s"}
 
 
-@lru_cache(maxsize=32)
-def _icon_data_uri(name: str) -> str:
-    svg = (ICON_PATH / f"{name}.svg").read_bytes()
+@lru_cache(maxsize=64)
+def _icon_data_uri(icon: str | Path) -> str:
+    path = icon if isinstance(icon, Path) else ICON_PATH / f"{icon}.svg"
+    svg = path.read_bytes()
     return "data:image/svg+xml;base64," + base64.b64encode(svg).decode()
 
 
-def icon_button(icon: str, tooltip: str, callback: Callable[[], Any]) -> ui.button:
-    """A flat button with a builtin icon (colored by the theme)."""
+def icon_button(
+    icon: str | Path, tooltip: str, callback: Callable[[], Any]
+) -> ui.button:
+    """A flat button with an icon (colored by the theme).
+
+    `icon` is the name of a builtin icon, or the path to a monochrome SVG file.
+    """
     uri = _icon_data_uri(icon)
     with ui.button(on_click=callback).props("flat dense size=sm") as btn:
         icon_el = ui.element("span").classes("himena-toolbar-icon")

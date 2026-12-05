@@ -105,6 +105,8 @@ function normalizeCode(code) {
 
 function isEditable(target) {
   if (!target) return false;
+  // an input that only receives the keys of a widget (e.g. a table not editing a cell)
+  if (target.dataset && target.dataset.himenaKeys === "widget") return false;
   const tag = (target.tagName || "").toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
