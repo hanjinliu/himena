@@ -1,4 +1,4 @@
-from himena.qt.magicgui import SelectionEdit, SliderRangeGetter
+from himena.magicgui import SelectionEdit, SliderRangeGetter
 
 def test_string_parsing():
     widget = SelectionEdit(value=((3, 6), (5, 10)))

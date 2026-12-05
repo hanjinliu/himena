@@ -15,7 +15,11 @@ def _set_prop(element: Element, name: str, value: Any) -> None:
         element.update()
 
 
-class MenuBar(Element, component="components/menubar.js"):
+# JS library of the menu lists, shared by the menubar and the popup menus
+_MENULIST_LIB = "components/himena_menulist.js"
+
+
+class MenuBar(Element, component="components/menubar.js", dependencies=[_MENULIST_LIB]):
     """Menubar of app-model menus."""
 
     def __init__(self) -> None:
@@ -91,7 +95,9 @@ class SizeObserver(Element, component="components/sizeobserver.js"):
         self._callback(*self._size)
 
 
-class SubWindowFrame(Element, component="components/subwindow.js"):
+class SubWindowFrame(
+    Element, component="components/subwindow.js", dependencies=[_MENULIST_LIB]
+):
     """Frame of a sub-window (title bar, buttons and resize handles)."""
 
     def __init__(self, title: str) -> None:
@@ -104,6 +110,7 @@ class SubWindowFrame(Element, component="components/subwindow.js"):
         self._props["renamecount"] = 0
         self._props["titlebar"] = True
         self._props["preview"] = False
+        self._props["modelmenu"] = False
 
     def set_title(self, title: str) -> None:
         _set_prop(self, "title", title)
@@ -124,6 +131,16 @@ class SubWindowFrame(Element, component="components/subwindow.js"):
 
     def set_preview(self, preview: bool) -> None:
         _set_prop(self, "preview", preview)
+
+    def set_model_menu_visible(self, visible: bool) -> None:
+        """Show or hide the buttons of the model menu and the action hints."""
+        _set_prop(self, "modelmenu", visible)
+
+    def show_popup(
+        self, kind: str, items: list[dict], state: dict[str, list[int]], popup_id: int
+    ) -> None:
+        """Open the popup menu of the button `kind` with the items."""
+        self.run_method("showPopup", kind, items, state, popup_id)
 
     def start_rename(self) -> None:
         self._props["renamecount"] += 1

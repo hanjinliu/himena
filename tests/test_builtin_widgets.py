@@ -9,7 +9,7 @@ from himena.qt import QViewBox
 
 
 def test_table_selection(himena_ui: MainWindow):
-    from himena.qt.magicgui import SelectionEdit
+    from himena.magicgui import SelectionEdit
 
     typemap = get_type_map()
 

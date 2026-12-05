@@ -21,7 +21,7 @@ from himena.qt.magicgui import (
 )
 
 if TYPE_CHECKING:
-    from himena.qt.magicgui._plot_elements import FacePropertyDict, EdgePropertyDict
+    from himena.magicgui._plot_types import FacePropertyDict, EdgePropertyDict
 
 SelectionType = tuple[tuple[int, int], tuple[int, int]]
 _EDGE_ONLY_VALUE = {"color": "tab10", "width": 2.0}

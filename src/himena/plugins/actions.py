@@ -131,6 +131,8 @@ class AppActionRegistry:
         }
         self._submenu_order: dict[str, int] = {}
         self._installed_plugins: list[str] = []
+        # (plugin name, backend) of the plugins already installed
+        self._installed_plugin_keys: set[tuple[str, str]] = set()
         self._plugin_default_configs: dict[str, PluginConfigTuple] = {}
         self._modification_trackers: dict[str, Callable[[_T, _T], ReproduceArgs]] = {}
         self._app_tips: list[AppTip] = []

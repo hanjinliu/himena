@@ -45,7 +45,19 @@ export default {
   },
   template: `
     <div class="himena-file-dialog" @keydown="onDialogKey">
-      <div class="himena-file-dialog-caption">{{ caption }}</div>
+      <div class="himena-dialog-titlebar">
+        <span class="himena-dialog-title">{{ caption }}</span>
+        <q-btn
+          flat
+          dense
+          round
+          size="sm"
+          icon="close"
+          title="Close"
+          class="himena-dialog-close"
+          @click="$emit('cancel')"
+        />
+      </div>
       <div class="himena-file-dialog-pathbar">
         <button class="himena-file-dialog-tool" title="Up" :disabled="!parent" @click="goUp">
           <svg viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>

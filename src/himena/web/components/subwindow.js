@@ -2,11 +2,36 @@
 //
 // The geometry is owned by the server. While the user is dragging, the frame is moved
 // locally and the new geometry is sent to the server when the drag finishes.
+//
+// The buttons at the top-left open the popup menus of the window, of the model and of
+// the action hints. The items of a popup are built by the server ("popup" event, then
+// `showPopup`), and the chosen item is sent back with the popup ID ("popupcommand").
+
+import { MenuList, menuSets } from "himena_menulist";
 
 const MIN_WIDTH = 120;
 const MIN_HEIGHT = 60;
 
+// Buttons at the top-left: [kind, tooltip, viewBox, SVG path] (icons of iconify, as in
+// the Qt backend: material-symbols:menu, octicon:ai-model-16, ant-design:bulb-outlined)
+const POPUP_BUTTONS = [
+  ["window", "Menu for this window", "0 0 24 24", "M3 18v-2h18v2zm0-5v-2h18v2zm0-5V6h18v2z"],
+  [
+    "model",
+    "Menu specific to the model",
+    "0 0 16 16",
+    "M10.628 7.25a2.25 2.25 0 1 1 0 1.5H8.622a2.25 2.25 0 0 1-2.513 1.466L5.03 12.124a2.25 2.25 0 1 1-1.262-.814l1.035-1.832A2.25 2.25 0 0 1 4.25 8c0-.566.209-1.082.553-1.478L3.768 4.69a2.25 2.25 0 1 1 1.262-.814l1.079 1.908A2.25 2.25 0 0 1 8.622 7.25ZM2.5 2.5a.75.75 0 1 0 1.5 0a.75.75 0 0 0-1.5 0m4 4.75a.75.75 0 1 0 0 1.5a.75.75 0 0 0 0-1.5m6.25 0a.75.75 0 1 0 0 1.5a.75.75 0 0 0 0-1.5m-9.5 5.5a.75.75 0 1 0 0 1.5a.75.75 0 0 0 0-1.5",
+  ],
+  [
+    "hint",
+    "Click to see available action hints",
+    "0 0 1024 1024",
+    "M632 888H392c-4.4 0-8 3.6-8 8v32c0 17.7 14.3 32 32 32h192c17.7 0 32-14.3 32-32v-32c0-4.4-3.6-8-8-8M512 64c-181.1 0-328 146.9-328 328c0 121.4 66 227.4 164 284.1V792c0 17.7 14.3 32 32 32h264c17.7 0 32-14.3 32-32V676.1c98-56.7 164-162.7 164-284.1c0-181.1-146.9-328-328-328m127.9 549.8L604 634.6V752H420V634.6l-35.9-20.8C305.4 568.3 256 484.5 256 392c0-141.4 114.6-256 256-256s256 114.6 256 256c0 92.5-49.4 176.3-128.1 221.8",
+  ],
+];
+
 export default {
+  components: { HimenaMenuList: MenuList },
   props: {
     title: String,
     rect: Array, // [left, top, width, height]
@@ -16,10 +41,19 @@ export default {
     renamecount: Number,
     titlebar: Boolean,
     preview: Boolean,
+    modelmenu: Boolean, // show the buttons of the model menu and the action hints
   },
-  emits: ["activate", "rect", "state", "close", "rename"],
+  emits: ["activate", "rect", "state", "close", "rename", "popup", "popupcommand"],
   data() {
-    return { localRect: null, renaming: false, renameText: "" };
+    return {
+      localRect: null,
+      renaming: false,
+      renameText: "",
+      // the popup built by the server: {kind, items, sets, id}
+      popup: null,
+      // kind of the open popup
+      popupOpen: null,
+    };
   },
   template: `
     <div
@@ -33,6 +67,38 @@ export default {
         @pointerdown="startMove"
         @dblclick="onTitleDoubleClick"
       >
+        <span
+          v-if="state !== 'min' && !preview"
+          class="himena-subwindow-buttons himena-subwindow-popup-buttons"
+          @pointerdown.stop
+        >
+          <span
+            v-for="btn in popupButtons"
+            :key="btn[0]"
+            :class="['himena-subwindow-button', {'himena-subwindow-button-open': popupOpen === btn[0]}]"
+            :title="btn[1]"
+            @click.stop="requestPopup(btn[0])"
+          >
+            <svg :viewBox="btn[2]" class="himena-subwindow-fill-icon">
+              <path :d="btn[3]" />
+            </svg>
+            <q-menu
+              no-parent-event
+              :model-value="popupOpen === btn[0]"
+              @update:model-value="(v) => setPopupOpen(btn[0], v)"
+              class="himena-menu"
+              transition-show="none"
+              transition-hide="none"
+            >
+              <himena-menu-list
+                v-if="popup && popup.kind === btn[0]"
+                :items="popup.items"
+                :sets="popup.sets"
+                @command="onPopupCommand"
+              />
+            </q-menu>
+          </span>
+        </span>
         <input
           v-if="renaming"
           ref="renameInput"
@@ -91,6 +157,9 @@ export default {
     </div>
   `,
   computed: {
+    popupButtons() {
+      return this.modelmenu ? POPUP_BUTTONS : POPUP_BUTTONS.slice(0, 1);
+    },
     frameStyle() {
       const r = this.localRect || this.rect || [0, 0, 400, 300];
       const style = {
@@ -178,6 +247,22 @@ export default {
       this.renaming = false;
       const text = this.renameText.trim();
       if (accept && text && text !== this.title) this.$emit("rename", text);
+    },
+    requestPopup(kind) {
+      if (this.renaming) this.finishRename(true);
+      this.$emit("popup", kind);
+    },
+    // Called by the server with the items of the requested popup.
+    showPopup(kind, items, state, id) {
+      this.popup = { kind, items, sets: menuSets(state), id };
+      this.popupOpen = kind;
+    },
+    setPopupOpen(kind, visible) {
+      if (visible) this.popupOpen = kind;
+      else if (this.popupOpen === kind) this.popupOpen = null;
+    },
+    onPopupCommand(k) {
+      if (this.popup) this.$emit("popupcommand", [this.popup.id, k]);
     },
   },
 };

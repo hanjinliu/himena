@@ -12,23 +12,11 @@ from himena._utils import to_color_or_colormap
 from himena.consts import MonospaceFontFamily
 
 if TYPE_CHECKING:
-    from typing import TypedDict, NotRequired
-
-    class FacePropertyDict(TypedDict):
-        color: NotRequired[str | dict[str, Any]]
-        hatch: NotRequired[str]
-
-    class EdgePropertyDict(TypedDict):
-        color: NotRequired[str | dict[str, Any]]
-        width: NotRequired[float]
-        style: NotRequired[str]
-
-    class AxisPropertyDict(TypedDict):
-        lim: NotRequired[tuple[float, float]]
-        scale: NotRequired[str]
-        label: NotRequired[str]
-        ticks: NotRequired[Any]
-        grid: NotRequired[bool]
+    from himena.magicgui._plot_types import (
+        AxisPropertyDict,
+        EdgePropertyDict,
+        FacePropertyDict,
+    )
 
 
 class ColorOrColorCycleEdit(ValuedContainerWidget):

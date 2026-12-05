@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 import warnings
 from platformdirs import user_data_dir
 from pydantic import BaseModel, Field, field_validator
@@ -67,24 +67,24 @@ def profile_dir() -> Path:
 # NOTE: The version that added this `DEFAULT_PLUGINS` variable is 0.0.8.
 DEFAULT_PLUGINS: list[tuple[str, Version]] = [
     # Dock widgets
-    ("himena_builtins.qt.console", Version("0.0.0")),
-    ("himena_builtins.qt.explorer", Version("0.0.0")),
-    ("himena_builtins.qt.favorites", Version("0.0.9")),
-    ("himena_builtins.qt.history", Version("0.0.0")),
-    ("himena_builtins.qt.output", Version("0.0.0")),
-    ("himena_builtins.qt.full_workflow", Version("0.0.13")),
+    ("himena_builtins.widget_impl.console", Version("0.0.0")),
+    ("himena_builtins.widget_impl.explorer", Version("0.0.0")),
+    ("himena_builtins.widget_impl.favorites", Version("0.0.9")),
+    ("himena_builtins.widget_impl.history", Version("0.0.0")),
+    ("himena_builtins.widget_impl.output", Version("0.0.0")),
+    ("himena_builtins.widget_impl.full_workflow", Version("0.0.13")),
     # Matplotlib
-    ("himena_builtins.qt.plot", Version("0.0.0")),
+    ("himena_builtins.widget_impl.plot", Version("0.0.0")),
     # Widgets
-    ("himena_builtins.qt.array", Version("0.0.8")),
-    ("himena_builtins.qt.basic", Version("0.0.8")),
-    ("himena_builtins.qt.dataframe", Version("0.0.8")),
-    ("himena_builtins.qt.image", Version("0.0.8")),
-    ("himena_builtins.qt.ipynb", Version("0.0.8")),
-    ("himena_builtins.qt.rois", Version("0.0.8")),
-    ("himena_builtins.qt.stack", Version("0.0.8")),
-    ("himena_builtins.qt.table", Version("0.0.8")),
-    ("himena_builtins.qt.text", Version("0.0.8")),
+    ("himena_builtins.widget_impl.array", Version("0.0.8")),
+    ("himena_builtins.widget_impl.basic", Version("0.0.8")),
+    ("himena_builtins.widget_impl.dataframe", Version("0.0.8")),
+    ("himena_builtins.widget_impl.image", Version("0.0.8")),
+    ("himena_builtins.widget_impl.ipynb", Version("0.0.8")),
+    ("himena_builtins.widget_impl.rois", Version("0.0.8")),
+    ("himena_builtins.widget_impl.stack", Version("0.0.8")),
+    ("himena_builtins.widget_impl.table", Version("0.0.8")),
+    ("himena_builtins.widget_impl.text", Version("0.0.8")),
     # Tools
     ("himena_builtins.tools.array", Version("0.0.8")),
     ("himena_builtins.tools.conversions", Version("0.0.8")),
@@ -105,6 +105,29 @@ DEFAULT_PLUGINS: list[tuple[str, Version]] = [
 def _default_plugins() -> list[str]:
     """Factory function for the default plugin list."""
     return [place for place, _ in DEFAULT_PLUGINS]
+
+
+_OLD_WIDGET_PLUGIN_PREFIX = "himena_builtins.qt."
+_WIDGET_IMPL_PREFIX = "himena_builtins.widget_impl."
+
+
+def _migrate_plugin_names(plugins: Iterable[str]) -> list[str]:
+    """Update the plugin names saved by older versions.
+
+    The built-in widget plugins such as "himena_builtins.qt.text" were renamed to
+    "himena_builtins.widget_impl.text", which selects the implementation for the
+    GUI backend.
+    """
+    defaults = set(_default_plugins())
+    out: list[str] = []
+    for name in plugins:
+        if name.startswith(_OLD_WIDGET_PLUGIN_PREFIX):
+            new_name = _WIDGET_IMPL_PREFIX + name[len(_OLD_WIDGET_PLUGIN_PREFIX) :]
+            if new_name in defaults:
+                name = new_name
+        if name not in out:
+            out.append(name)
+    return out
 
 
 def _current_version() -> str:
@@ -192,6 +215,11 @@ class AppProfile(BaseModel):
         description="Version of this profile created.",
         frozen=True,
     )
+    backend: Literal["qt", "web"] = Field(
+        default="qt",
+        description="GUI backend of the application. Fixed when the profile is created.",
+        frozen=True,
+    )
     plugins: list[str] = Field(
         default_factory=_default_plugins, description="List of plugins to load."
     )
@@ -213,6 +241,8 @@ class AppProfile(BaseModel):
         with open(path) as f:
             data = json.load(f)
         version_saved = Version(data.get("version", "0.0.1"))
+        if "plugins" in data:
+            data["plugins"] = _migrate_plugin_names(data["plugins"])
         self = cls(**data)
         if version_saved < Version(_current_version()):
             for place, version_added in DEFAULT_PLUGINS:
@@ -353,14 +383,29 @@ def iter_app_profiles() -> Iterable[AppProfile]:
             warnings.warn(f"Could not load profile {path}.")
 
 
-def new_app_profile(name: str) -> AppProfile:
-    """Create a new profile."""
+def new_app_profile(name: str, backend: Literal["qt", "web"] = "qt") -> AppProfile:
+    """Create a new profile that uses the given GUI backend."""
     path = profile_dir() / f"{name}.json"
     if path.exists():
         raise ValueError(f"Profile {name!r} already exists.")
-    profile = AppProfile.default().with_name(name)
+    profile = AppProfile(name=name, backend=backend)
     profile.save(path)
     return profile
+
+
+def parse_profile_spec(spec: str) -> tuple[str, Literal["qt", "web"]]:
+    """Parse "name[backend]" (such as "myprof[web]") into the name and the backend.
+
+    The backend is "qt" if not given.
+    """
+    if match := re.fullmatch(r"(.*)\[([^\[\]]*)\]", spec.strip()):
+        name, backend = match.group(1).strip(), match.group(2).strip().lower()
+        if backend not in ("qt", "web"):
+            raise ValueError(
+                f"Unknown backend {backend!r} in {spec!r}. Must be 'qt' or 'web'."
+            )
+        return name, backend
+    return spec.strip(), "qt"
 
 
 def remove_app_profile(name: str) -> None:

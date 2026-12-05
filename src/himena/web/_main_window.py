@@ -15,6 +15,7 @@ import warnings
 from nicegui import ui
 from nicegui.element import Element
 from nicegui.slot import Slot
+from psygnal import EmitLoopError
 
 from himena.consts import MenuId
 from himena.exceptions import Cancelled
@@ -33,9 +34,17 @@ from himena.types import (
 from himena.utils.app import iter_root_menu_ids
 from himena.widgets import BackendMainWindow
 from himena.widgets._wrapper import WidgetWrapper, _split_interface_and_frontend
+from himena.consts import ParametricWidgetProtocolNames as PWPN
 from himena.web import _modal, _server
+from himena.web._dialogs import (
+    dialog_title_row,
+    exec_string_input_dialog,
+    exec_widget_dialog,
+)
 from himena.web._elements import MenuBar, SizeObserver, SubWindowFrame, TabBar, ToolBar
 from himena.web._file_dialog import exec_file_dialog
+from himena.web._parametric import WebParametricWidget
+from himena.web.magicgui import _app as _mgui_app
 from himena.web._menus import MenuTree, keymap_for_app, _safe_eval
 from himena.web.registry import list_widget_class
 
@@ -54,14 +63,10 @@ TITLE_BAR_HEIGHT = 23
 MINIMIZED_WIDTH = 180
 _DEFAULT_AREA_SIZE = (800, 600)
 _DEFAULT_PANEL_SIZE = {"left": 280, "right": 360, "top": 200, "bottom": 240}
-_NO_DIALOG_MESSAGE = "This dialog is not supported in the web backend yet."
 _DIALOG_OUTSIDE_COMMAND_MESSAGE = (
     "In the web backend, dialogs that wait for the user can only be opened from "
-    "commands (menus, toolbar buttons and keyboard shortcuts)."
-)
-_NO_PARAMETRIC_MESSAGE = (
-    "Parametric widgets (GUIs generated from function signatures) are not supported "
-    "in the web backend yet."
+    "commands (menus, toolbar buttons and keyboard shortcuts) and the callbacks of "
+    "buttons."
 )
 
 
@@ -236,8 +241,14 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._menu_tree = MenuTree(app)
         self._toolbar_tree = MenuTree(app)
         self._corner_tree = MenuTree(app)
+        # popup menus of the sub-window buttons (only one is open at a time)
+        self._popup_tree = MenuTree(app)
+        self._popup_id = 0
         self._keymap = keymap_for_app(app)
         self._is_closed = False
+        self._last_dialog_widget: Element | None = None
+        # magicgui widgets are created with the NiceGUI backend while this is open
+        _mgui_app.activate()
         with self._client:
             self._build_layout()
         # Elements created outside of NiceGUI event handlers (e.g. in the script that
@@ -393,9 +404,15 @@ class WebMainWindow(BackendMainWindow[Element]):
         await _modal.run_with_dialogs(lambda: self._exec_command_sync(command_id))
 
     def _exec_command_sync(self, command_id: str) -> None:
+        self._call_reporting_errors(
+            lambda: self._model_app.commands.execute_command(command_id).result()
+        )
+
+    def _call_reporting_errors(self, func: Callable[[], Any]) -> None:
+        """Call the function in the staging context and show errors if any."""
         with self._in_staging():
             try:
-                self._model_app.commands.execute_command(command_id).result()
+                func()
             except Cancelled:
                 pass
             except Exception as e:
@@ -474,6 +491,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._is_closed = True
         self._model_app.menus.menus_changed.disconnect(self._on_menus_changed)
         self._exit_staging_for_non_task_context()
+        _mgui_app.deactivate()
         _release_page_path(self._path)
         if not self._client.is_deleted:
             self._client.delete()
@@ -646,6 +664,9 @@ class WebMainWindow(BackendMainWindow[Element]):
         frame.on("state", lambda e: self._on_window_state_requested(backend, e.args))
         frame.on("close", lambda: self._on_window_close_requested(backend))
         frame.on("rename", lambda e: self._on_window_rename_requested(backend, e.args))
+        frame.on("popup", lambda e: self._on_window_popup_requested(backend, e.args))
+        frame.on("popupcommand", lambda e: self._on_popup_command(*e.args))
+        frame.set_model_menu_visible(_model_type_of(wrapper) is not None)
 
     def _on_window_activate_requested(self, sub: _WebSubWindow):
         if sub.tab not in self._tabs:
@@ -681,6 +702,51 @@ class WebMainWindow(BackendMainWindow[Element]):
     def _on_window_rename_requested(self, sub: _WebSubWindow, title: str):
         if wrapper := sub.wrapper():
             wrapper.title = title
+
+    def _on_window_popup_requested(self, sub: _WebSubWindow, kind: str):
+        """Build the popup menu of a title bar button and open it."""
+        wrapper = sub.wrapper()
+        if wrapper is None or not wrapper.is_alive:
+            return
+        ctx = self._context_dict()
+        tree = self._popup_tree
+        if kind == "window":
+            items = tree.build_menu(MenuId.WINDOW)
+        elif kind == "model":
+            if model_type := _model_type_of(wrapper):
+                items = tree.build_model_menu(model_type, ctx)
+            else:
+                items = []
+        elif kind == "hint":
+            items = tree.build_callbacks(self._iter_action_hints(wrapper))
+            if not items:
+                items = tree.build_placeholder("No action hints available")
+        else:
+            return
+        if not items:
+            items = tree.build_placeholder("No menu items available")
+        self._popup_id += 1
+        sub.frame.show_popup(kind, items, tree.evaluate(ctx), self._popup_id)
+
+    def _iter_action_hints(self, wrapper: SubWindow):
+        """Iterate over (title, tooltip, executor) of the action hints of the window."""
+        if (model_type := _model_type_of(wrapper)) is None:
+            return
+        if (last_step := wrapper._widget_workflow.last()) is None:
+            return
+        ui = self._himena_main_window
+        for attr, executor in ui.action_hint_registry.iter_executors(
+            ui, model_type, last_step
+        ):
+            yield attr.title, attr.tooltip, executor
+
+    async def _on_popup_command(self, popup_id: int, key: int):
+        if popup_id != self._popup_id:
+            return  # a command of an outdated popup
+        if command_id := self._popup_tree.command_id(key):
+            await self._exec_command(command_id)
+        elif callback := self._popup_tree.callback(key):
+            await _modal.run_with_dialogs(lambda: self._call_reporting_errors(callback))
 
     def _current_sub_window_index(self, i_tab: int) -> int | None:
         tab = self._tabs[i_tab]
@@ -789,8 +855,9 @@ class WebMainWindow(BackendMainWindow[Element]):
     def _rename_window_at(self, i_tab: int, i_window: int) -> None:
         self._tabs[i_tab].windows[i_window].frame.start_rename()
 
-    def set_widget_as_preview(self, widget: Element, is_preview: bool) -> None:
-        self._sub_for(widget).frame.set_preview(is_preview)
+    def set_widget_as_preview(self, subwindow: SubWindow, is_preview: bool) -> None:
+        front = subwindow._split_interface_and_frontend()[1]
+        self._sub_for(front).frame.set_preview(is_preview)
 
     def _move_focus_to(self, widget: Element) -> None:
         """Not implemented; the browser manages the focus."""
@@ -960,6 +1027,9 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._set_status_tip(text, duration)
 
     def _on_error(self, exc: Exception) -> None:
+        # errors in the callbacks of signals are wrapped by psygnal
+        while isinstance(exc, EmitLoopError) and isinstance(exc.__cause__, Exception):
+            exc = exc.__cause__
         if isinstance(exc, Cancelled):
             return
         _LOGGER.error(
@@ -978,8 +1048,8 @@ class WebMainWindow(BackendMainWindow[Element]):
 
     def _show_text_dialog(self, title: str, text: str, code: bool = False) -> None:
         with self._client, self._dialog_host:
-            with ui.dialog() as dialog, ui.card().style("max-width: 80vw"):
-                ui.label(title).classes("text-bold")
+            with ui.dialog() as dialog, ui.card().classes("himena-dialog-card"):
+                dialog_title_row(title, dialog.close)
                 if code:
                     ui.code(text, language="text").classes("w-full").style(
                         "max-height: 60vh; overflow: auto"
@@ -1132,7 +1202,11 @@ class WebMainWindow(BackendMainWindow[Element]):
         choices: list[tuple[str, _T]],
         default: str = "",
     ) -> tuple[str, _T | None]:
-        raise NotImplementedError(_NO_DIALOG_MESSAGE)
+        async def _show():
+            with self._client, self._dialog_host:
+                return await exec_string_input_dialog(title, message, choices, default)
+
+        return self._wait_for_dialog(_show)
 
     def _add_widget_to_dialog(
         self,
@@ -1140,7 +1214,19 @@ class WebMainWindow(BackendMainWindow[Element]):
         title: str,
         message: str = "",
     ) -> bool:
-        raise NotImplementedError(_NO_DIALOG_MESSAGE)
+        _, front = _split_interface_and_frontend(widget)
+        _assert_element(front, "show a dialog")
+        # The values of the widget are read after the dialog is closed. Delete the
+        # widget of the last dialog instead (same as the Qt backend).
+        if (last := self._last_dialog_widget) is not None and not last.is_deleted:
+            last.delete()
+        self._last_dialog_widget = front
+
+        async def _show():
+            with self._client, self._dialog_host:
+                return await exec_widget_dialog(front, title, message)
+
+        return self._wait_for_dialog(_show)
 
     def _show_command_palette(self, kind: str) -> None:
         self._show_notification(
@@ -1151,43 +1237,85 @@ class WebMainWindow(BackendMainWindow[Element]):
         )
 
     # ------------------------------------------------------------------------------
-    # Parametric widgets (not supported yet)
+    # Parametric widgets
     # ------------------------------------------------------------------------------
 
-    def _process_parametric_widget(self, widget: Element) -> Element:
-        raise NotImplementedError(_NO_PARAMETRIC_MESSAGE)
+    def _process_parametric_widget(self, widget: Any) -> WebParametricWidget:
+        with self._in_staging():
+            return WebParametricWidget(widget)
 
     def _connect_parametric_widget_events(
         self,
-        wrapper: ParametricWindow[Element],
-        widget: Element,
+        wrapper: ParametricWindow[WebParametricWidget],
+        widget: WebParametricWidget,
     ) -> None:
-        raise NotImplementedError(_NO_PARAMETRIC_MESSAGE)
+        # Run in a worker as commands do, so that the callback can wait for dialogs.
+        widget.on_run(
+            lambda: _modal.run_with_dialogs(
+                lambda: self._call_reporting_errors(wrapper._emit_btn_clicked)
+            )
+        )
+        widget.on_param_changed(
+            lambda: self._call_reporting_errors(wrapper._emit_param_changed)
+        )
 
     def _signature_to_widget(
         self,
         sig: inspect.Signature,
         show_parameter_labels: bool = True,
         preview: bool = False,
-    ) -> Element:
-        raise NotImplementedError(_NO_PARAMETRIC_MESSAGE)
+    ):
+        from magicgui.signature import MagicSignature
+        from himena.web.magicgui import (
+            ToggleSwitch,
+            get_type_map,
+            translate_signature,
+            use_nicegui_app,
+        )
+
+        with self._in_staging(), use_nicegui_app():
+            container = MagicSignature.from_signature(
+                translate_signature(sig)
+            ).to_container(type_map=get_type_map(), labels=show_parameter_labels)
+            container.margins = (0, 0, 0, 0)
+            setattr(container, PWPN.GET_PARAMS, container.asdict)
+            setattr(container, PWPN.UPDATE_PARAMS, container.update)
+            setattr(container, PWPN.CONNECT_CHANGED_SIGNAL, container.changed.connect)
+            if preview:
+                checkbox = ToggleSwitch(value=False, text="Preview")
+                container.append(checkbox)
+                setattr(container, PWPN.IS_PREVIEW_ENABLED, checkbox.get_value)
+        return container
 
     def _add_widget_to_parametric_window(
         self,
-        wrapper: ParametricWindow[Element],
+        wrapper: ParametricWindow[WebParametricWidget],
         widget: Element,
         result_as: Literal["below", "right"],
     ) -> None:
-        raise NotImplementedError(_NO_PARAMETRIC_MESSAGE)
+        _assert_element(widget, "show the result")
+        match result_as:
+            case "below":
+                wrapper.widget.add_widget_below(widget)
+            case "right":
+                wrapper.widget.add_widget_right(widget)
+            case _:
+                raise ValueError(f"Invalid result_as value {result_as!r}.")
+        if wrapper.is_preview_enabled() and not wrapper._auto_close:
+            wrapper.widget.hide_call_button()
 
     def _remove_widget_from_parametric_window(
         self,
-        wrapper: ParametricWindow[Element],
+        wrapper: ParametricWindow[WebParametricWidget],
     ) -> None:
-        raise NotImplementedError(_NO_PARAMETRIC_MESSAGE)
+        wrapper.widget.remove_result_widget()
 
-    def _set_parametric_widget_busy(self, wrapper: ParametricWindow, busy: bool):
-        """Parametric widgets are not supported yet."""
+    def _set_parametric_widget_busy(
+        self,
+        wrapper: ParametricWindow[WebParametricWidget],
+        busy: bool,
+    ):
+        wrapper.widget.set_busy(busy)
 
     def _append_result(self, item: dict[str, object]) -> None:
         raise NotImplementedError("Result stack is not supported in the web backend.")
@@ -1210,6 +1338,17 @@ class WebMainWindow(BackendMainWindow[Element]):
 
     def _keys_as_set(self) -> set[int]:
         return set()
+
+
+def _model_type_of(wrapper: SubWindow) -> str | None:
+    """Model type of the widget in the sub-window (None if not available)."""
+    interf = wrapper.widget
+    if hasattr(interf, "model_type"):
+        try:
+            return interf.model_type()
+        except Exception:
+            return None
+    return getattr(interf, "__himena_model_type__", None)
 
 
 def _assert_element(widget, action: str) -> None:

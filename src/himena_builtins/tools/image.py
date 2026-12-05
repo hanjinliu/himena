@@ -117,7 +117,7 @@ def _bbox_list_getter(
 )
 def crop_image_nd(win: SubWindow) -> Parametric:
     """Crop the image in nD, by drawing a 2D ROI and reading slider values."""
-    from himena.qt.magicgui import SliderRangeGetter
+    from himena.magicgui import SliderRangeGetter
 
     model = win.to_model()
     ndim = wrap_array(model.value).ndim

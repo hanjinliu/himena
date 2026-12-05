@@ -6,6 +6,7 @@ $ himena  # launch GUI with the default profile
 $ himena myprof  # launch GUI with the profile named "myprof"
 $ himena path/to/file.txt  # open the file with the default profile
 $ himena myprof path/to/file.txt  # open the file with the profile named "myprof"
+$ himena --new myweb[web]  # create a profile "myweb" that uses the web backend
 
 """
 
@@ -95,7 +96,7 @@ def _main(args: HimenaCliNamespace):
 
     # now it's ready to start the GUI
     app_prof = load_app_profile(prof_name, create_default=args.profile is None)
-    if args.web:
+    if app_prof.backend == "web":
         return _launch_web(app_prof, args)
     attrs = {
         "print_import_time": args.import_time,

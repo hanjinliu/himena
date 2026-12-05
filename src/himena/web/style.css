@@ -381,7 +381,7 @@ body {
   align-items: center;
   flex: none;
   height: 22px;
-  padding: 0 4px 0 8px;
+  padding: 0 4px;
   cursor: default;
   user-select: none;
   background: linear-gradient(var(--himena-background), var(--himena-background-dim));
@@ -394,6 +394,7 @@ body {
 
 .himena-subwindow-title {
   flex: 1 1 auto;
+  padding-left: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -425,8 +426,19 @@ body {
   cursor: pointer;
 }
 
-.himena-subwindow-button:hover {
+.himena-subwindow-button:hover,
+.himena-subwindow-button.himena-subwindow-button-open {
   background-color: var(--himena-highlight-dim);
+}
+
+.himena-subwindow-popup-buttons {
+  gap: 0;
+}
+
+.himena-subwindow-fill-icon {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
 }
 
 .himena-subwindow-icon {
@@ -605,6 +617,32 @@ body {
   max-width: 80vw;
 }
 
+.himena-dialog-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.himena-dialog-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: bold;
+}
+
+.himena-dialog-close {
+  flex: none;
+  margin: -4px -4px -4px 0;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-dialog-close:hover {
+  color: var(--himena-foreground);
+}
+
 .himena-dialog-message {
   white-space: pre-wrap;
   max-height: 60vh;
@@ -629,10 +667,6 @@ body {
   height: 100%;
   min-height: 0;
   font-size: 13px;
-}
-
-.himena-file-dialog-caption {
-  font-weight: bold;
 }
 
 .himena-file-dialog-pathbar,
@@ -869,4 +903,214 @@ body {
 }
 .himena-table-tool.himena-tool-active {
   background-color: var(--himena-highlight-dim);
+}
+
+/* ------------------------------------------------------------------------------------
+ * magicgui widgets (himena.web.magicgui)
+ * ---------------------------------------------------------------------------------- */
+
+.himena-mgui-container {
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+}
+.himena-mgui-vbox {
+  flex-direction: column;
+}
+.himena-mgui-hbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.himena-mgui-hbox > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.himena-mgui-hbox > .himena-mgui-label,
+.himena-mgui-hbox > .himena-mgui-button,
+.himena-mgui-hbox > .q-checkbox,
+.himena-mgui-hbox > .q-toggle {
+  flex: 0 0 auto;
+}
+.himena-mgui-scrollable {
+  overflow: auto;
+}
+.himena-mgui-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.himena-mgui-label {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.himena-mgui.q-checkbox,
+.himena-mgui.q-toggle,
+.himena-mgui.q-option-group {
+  font-size: 12px;
+}
+
+/* compact text fields */
+.himena-mgui-field.q-field--dense .q-field__control,
+.himena-mgui-field.q-field--dense .q-field__marginal {
+  min-height: 26px;
+  height: 26px;
+}
+.himena-mgui-field.q-field--dense .q-field__control {
+  padding: 0 6px;
+}
+.himena-mgui-field.q-field--dense .q-field__native,
+.himena-mgui-field.q-field--dense .q-field__input {
+  min-height: 26px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--himena-foreground);
+}
+.himena-mgui-field.q-field--dense .q-field__native span {
+  color: var(--himena-foreground);
+}
+.himena-mgui-field .q-field__append .q-btn,
+.himena-mgui-field .q-field__prepend .q-btn {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  font-size: 10px;
+}
+.himena-mgui-field .q-field__bottom {
+  min-height: 0;
+  padding: 2px 4px 0;
+  font-size: 11px;
+}
+.himena-mgui-field.q-textarea .q-field__control,
+.himena-mgui-field.q-select--multiple .q-field__control {
+  height: auto;
+}
+.himena-mgui-field.q-textarea .q-field__native {
+  padding: 4px 0;
+}
+.himena-mgui-field.q-select--multiple .q-chip {
+  font-size: 11px;
+  margin: 1px 2px;
+  height: 20px;
+}
+
+.himena-mgui-button {
+  font-size: 12px;
+  min-height: 26px !important;
+  padding: 0 10px !important;
+}
+.himena-mgui-button.himena-mgui-checked {
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.3);
+  filter: brightness(0.85);
+}
+
+.himena-mgui-slider,
+.himena-mgui-progress,
+.himena-mgui-colormap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.himena-mgui-slider > .q-slider,
+.himena-mgui-slider > .q-range,
+.himena-mgui-progress > .q-linear-progress,
+.himena-mgui-colormap > .q-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.himena-mgui-slider.himena-mgui-vertical {
+  flex-direction: column;
+  height: 160px;
+}
+.himena-mgui-slider-readout {
+  flex: 0 0 72px;
+  width: 72px;
+}
+.himena-mgui-progress-label {
+  font-size: 11px;
+  min-width: 32px;
+  text-align: right;
+}
+.himena-mgui-colormap-swatch {
+  flex: 0 0 64px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid var(--himena-foreground-dim);
+}
+.himena-mgui-dtype {
+  display: flex;
+  gap: 2px;
+}
+.himena-mgui-dtype > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.himena-mgui-toggle-buttons {
+  font-size: 12px;
+  border: 1px solid var(--himena-foreground-dim);
+}
+.himena-mgui-toggle-buttons .q-btn {
+  min-height: 24px;
+  padding: 0 8px;
+}
+.himena-mgui-toggle-buttons.himena-mgui-vertical {
+  flex-direction: column;
+}
+
+/* ------------------------------------------------------------------------------------
+ * parametric windows and dialogs with widgets
+ * ---------------------------------------------------------------------------------- */
+
+.himena-parametric {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.himena-parametric-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+}
+.himena-parametric-central {
+  flex: 0 0 auto;
+}
+.himena-parametric-run {
+  flex: 0 0 auto;
+  font-size: 12px;
+  min-height: 28px;
+}
+.himena-parametric-result {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 200px;
+}
+.himena-parametric > .himena-parametric-result {
+  min-width: 300px;
+  border-left: 1px solid var(--himena-foreground-dim);
+}
+
+.himena-widget-dialog-card {
+  min-width: 360px;
+}
+.himena-widget-dialog-body {
+  width: 100%;
+  max-height: 70vh;
+  overflow: auto;
+}
+.himena-string-input-card {
+  width: 420px;
+}
+.himena-string-input-choice {
+  font-size: 12px;
+  justify-content: flex-start;
 }

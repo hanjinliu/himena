@@ -15,7 +15,7 @@ from himena.qt.magicgui._basic_widgets import (
     FloatListEdit,
 )
 from himena.qt.magicgui._file_edit import FileEdit
-from himena.qt.magicgui._selection import SelectionEdit
+from himena.magicgui import SelectionEdit, SliderRangeGetter
 from himena.qt.magicgui._modeldrop import (
     ModelDrop,
     ModelListDrop,
@@ -23,7 +23,6 @@ from himena.qt.magicgui._modeldrop import (
     SubWindowListDrop,
 )
 from himena.qt.magicgui._dtypeedit import NumericDTypeEdit
-from himena.qt.magicgui._value_getter import SliderRangeGetter
 
 __all__ = [
     "get_type_map",
@@ -47,6 +46,5 @@ __all__ = [
     "SubWindowListDrop",
     "NumericDTypeEdit",
     "SelectionEdit",
-    "NumericDTypeEdit",
     "SliderRangeGetter",
 ]

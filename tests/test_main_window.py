@@ -275,7 +275,7 @@ def test_plugin_list_editor_keeps_unlisted_plugins(himena_ui: MainWindowQt, qtbo
     assert "my_unlisted_plugin.mod" not in editor._plugins_editor.get_all_plugin_places()
     editor._apply_changes()
     assert "my_unlisted_plugin.mod" in himena_ui.app_profile.plugins
-    assert "himena_builtins.qt.favorites" in himena_ui.app_profile.plugins
+    assert "himena_builtins.widget_impl.favorites" in himena_ui.app_profile.plugins
 
 def test_alias_command_keybindings(himena_ui: MainWindowQt, qtbot: QtBot):
     from app_model.types import KeyBinding

@@ -149,6 +149,106 @@ def test_dock_widget(web_ui):
     assert panel._collapsed
 
 
+def test_subwindow_popup_menus(web_ui, monkeypatch):
+    import asyncio
+
+    from nicegui import ui
+
+    from himena.web._elements import SubWindowFrame
+    from himena.web._menus import iter_entry_keys
+
+    backend = web_ui._backend_main_window
+    tree = backend._popup_tree
+    popups = []
+    monkeypatch.setattr(
+        SubWindowFrame, "show_popup", lambda self, *args: popups.append((self, *args))
+    )
+
+    def request(sub, kind: str):
+        backend._on_window_popup_requested(sub, kind)
+        frame, kind_shown, items, state, popup_id = popups[-1]
+        assert frame is sub.frame
+        assert kind_shown == kind
+        return items, state, popup_id
+
+    win = web_ui.add_object([["1", "2"]], type=StandardType.TABLE, title="t")
+    sub = backend._sub_for(win._split_interface_and_frontend()[1])
+    assert sub.frame._props["modelmenu"]
+
+    # window menu
+    items, state, popup_id = request(sub, "window")
+    keys = {tree.command_id(k): k for k in iter_entry_keys(items)}
+    asyncio.run(backend._on_popup_command(popup_id, keys["duplicate-window"]))
+    assert len(web_ui.tabs.current()) == 2
+    # commands of an outdated popup are ignored
+    request(sub, "window")
+    asyncio.run(backend._on_popup_command(popup_id, keys["duplicate-window"]))
+    assert len(web_ui.tabs.current()) == 2
+
+    # model menu, with the items of the supertype in a submenu
+    items, state, popup_id = request(sub, "model")
+    command_ids = [tree.command_id(k) for k in iter_entry_keys(items)]
+    assert "builtins:table:copy-as-csv" in command_ids
+    assert items[0]["t"] != "s" and items[-1]["t"] != "s"
+
+    # action hints
+    items, state, popup_id = request(sub, "hint")
+    assert items[0]["title"] == "No action hints available"
+    assert items[0]["k"] in state["disabled"]
+
+    class Attr:
+        title = "My hint"
+        tooltip = "tooltip of my hint"
+
+    called = []
+    registry = web_ui.action_hint_registry
+    monkeypatch.setattr(
+        type(registry),
+        "iter_executors",
+        lambda self, ui, model_type, step: iter(
+            [(Attr(), lambda: called.append(model_type))]
+        ),
+    )
+    items, state, popup_id = request(sub, "hint")
+    assert [(it["title"], it["tooltip"]) for it in items] == [
+        ("My hint", "tooltip of my hint")
+    ]
+    asyncio.run(backend._on_popup_command(popup_id, items[0]["k"]))
+    assert called == ["table"]
+
+    # no model menu for widgets without a model type
+    label_win = web_ui.add_widget(ui.label("no model"))
+    label_sub = backend._sub_for(label_win.widget)
+    assert not label_sub.frame._props["modelmenu"]
+    items, state, popup_id = request(label_sub, "window")
+    assert len(items) > 0
+
+
+def test_text_dialog_close_button(web_ui):
+    from nicegui import events, ui
+
+    backend = web_ui._backend_main_window
+    backend._show_text_dialog("Traceback", "Traceback (most recent call last):", True)
+    dialog = next(
+        el
+        for el in backend._client.elements.values()
+        if isinstance(el, ui.dialog) and el.value
+    )
+    close = next(
+        el
+        for el in dialog.descendants()
+        if isinstance(el, ui.button) and "himena-dialog-close" in el.classes
+    )
+    with backend._client:
+        for listener in close._event_listeners.values():
+            if listener.type == "click":
+                args = events.GenericEventArguments(
+                    sender=close, client=backend._client, args=None
+                )
+                events.handle_event(listener.handler, args)
+    assert not dialog.value
+
+
 def test_non_element_is_rejected(web_ui):
     class NotAnElement:
         pass
@@ -182,17 +282,29 @@ def test_plugins_for_backend():
     from himena.core import _plugins_for_backend
 
     plugins = [
-        "himena_builtins.qt.text",
+        "himena_builtins.widget_impl.text",
+        "himena_builtins.widget_impl.image",
         "himena_builtins.qt.basic",
         "himena_builtins.tools.text",
         "himena_builtins.tools.image",
         "my_plugin.qt.widgets",
     ]
     assert _plugins_for_backend(plugins, "qt") == plugins
+    # widget_impl plugins select the implementation (if any) when installed
     assert _plugins_for_backend(plugins, "web") == [
-        "himena_builtins.web.text",
+        "himena_builtins.widget_impl.text",
+        "himena_builtins.widget_impl.image",
         "himena_builtins.tools.text",
     ]
+
+
+def test_widget_impl_plugins():
+    from himena.plugins.install import _install_one
+
+    result = _install_one("himena_builtins.widget_impl.text", False, "web")
+    assert result is not None and result.error is None
+    # no web implementation
+    assert _install_one("himena_builtins.widget_impl.image", False, "web") is None
 
 
 def test_keybinding_to_js():
@@ -210,10 +322,39 @@ def test_keybinding_to_js():
 def test_cli_web_flags():
     from himena._cli import HimenaArgumentParser
 
-    args = HimenaArgumentParser().parse_args(["--web"])
-    assert args.web
+    args = HimenaArgumentParser().parse_args([])
     assert args.web_host == "127.0.0.1"
     assert args.web_port == 49280
+    args = HimenaArgumentParser().parse_args(["--web-port", "50000"])
+    assert args.web_port == 50000
+
+
+def test_new_web_profile(tmp_path):
+    from himena._cli import HimenaArgumentParser
+    from himena.profile import load_app_profile, patch_user_data_dir
+
+    with patch_user_data_dir(tmp_path):
+        HimenaArgumentParser().parse_args(["--new", "myweb[web]"]).action_new()
+        assert load_app_profile("myweb").backend == "web"
+        HimenaArgumentParser().parse_args(["--new", "myqt"]).action_new()
+        assert load_app_profile("myqt").backend == "qt"
+
+
+def test_window_backend_from_profile(tmp_path):
+    from himena.core import new_window
+    from himena.profile import new_app_profile, patch_user_data_dir
+    from himena.web import MainWindowWeb
+
+    with patch_user_data_dir(tmp_path):
+        new_app_profile("myweb", backend="web")
+        ui = new_window("myweb")
+        try:
+            assert isinstance(ui, MainWindowWeb)
+            assert "himena_builtins.widget_impl.text" in ui.app_profile.plugins
+            win = ui.add_object("abc", type=StandardType.TEXT)
+            assert type(win.widget).__name__ == "WebTextEdit"
+        finally:
+            ui.close()
 
 
 def test_run_with_dialogs():
@@ -571,3 +712,353 @@ def test_matplotlib_figure(web_ui):
     assert win.widget.figure is fig
     assert win.to_model().value is fig
     assert not Gcf.get_all_fig_managers()
+
+
+# ------------------------------------------------------------------------------
+# magicgui
+# ------------------------------------------------------------------------------
+
+
+def _run_with_dialog(web_ui, command, respond):
+    """Run `command` as a command of the web backend and respond to its dialog."""
+    import asyncio
+
+    from nicegui import ui
+
+    from himena.web import _modal
+
+    client = web_ui._backend_main_window._client
+
+    async def open_dialog():
+        for _ in range(500):
+            for el in list(client.elements.values()):
+                if isinstance(el, ui.dialog) and el.value and not el.is_deleted:
+                    return el
+            await asyncio.sleep(0.01)
+        raise TimeoutError("No dialog was opened.")
+
+    async def main():
+        task = asyncio.ensure_future(_modal.run_with_dialogs(command))
+        respond(await open_dialog())
+        return await task
+
+    return asyncio.run(main())
+
+
+def test_magicgui_app_is_restored(tmp_path):
+    from magicgui.application import Application, use_app
+
+    from himena.core import new_window
+    from himena.profile import patch_user_data_dir
+    from himena.web.magicgui import NiceGUIApplication, use_nicegui_app
+
+    before = Application._instance
+    with use_nicegui_app():
+        assert isinstance(use_app(), NiceGUIApplication)
+        assert use_app().backend_name == "nicegui"
+    assert Application._instance is before
+    with patch_user_data_dir(tmp_path):
+        ui = new_window(backend="web")
+        try:
+            assert isinstance(Application._instance, NiceGUIApplication)
+        finally:
+            ui.close()
+    assert Application._instance is before
+
+
+def test_magicgui_standard_widgets(web_ui):
+    from magicgui import widgets as mgw
+
+    from himena.web.magicgui import use_nicegui_app
+    from himena.web.magicgui._backend import root_element
+
+    with web_ui._backend_main_window._in_staging(), use_nicegui_app():
+        line = mgw.LineEdit(value="a", name="line")
+        spin = mgw.SpinBox(value=1, min=0, max=10, name="spin")
+        slider = mgw.Slider(value=3, min=0, max=10)
+        rslider = mgw.RangeSlider(value=(2, 5), min=0, max=10)
+        check = mgw.CheckBox(value=False, name="check")
+        combo = mgw.ComboBox(choices=["a", "b", "c"], value="b")
+        select = mgw.Select(choices=["a", "b", "c"], value=["a"])
+        radio = mgw.RadioButtons(choices=["x", "y"], value="y")
+        button = mgw.PushButton(text="Push")
+        date = mgw.DateEdit()
+        list_edit = mgw.ListEdit(value=[1, 2])
+        container = mgw.Container(widgets=[line, spin, check])
+
+    log = []
+    line.changed.connect(log.append)
+    line.value = "b"
+    assert log == ["b"]
+    root_element(line).set_value("c")  # the change in the browser
+    assert line.value == "c" and log == ["b", "c"]
+
+    spin.value = 5
+    assert spin.value == 5 and (spin.min, spin.max) == (0, 10)
+    slider.value = 7
+    assert slider.value == 7
+    assert rslider.value == (2, 5)
+    check.value = True
+    assert check.value is True
+
+    assert combo.value == "b"
+    combo.choices = ["x", "b"]
+    assert combo.value == "b"  # kept by name
+    combo.choices = ["x", "y"]
+    assert combo.value == "x"
+    select.value = ["a", "c"]
+    assert select.value == ["a", "c"]
+    assert radio.value == "y"
+
+    clicked = []
+    button.changed.connect(lambda v: clicked.append(v))
+    button._widget._on_click()
+    assert len(clicked) == 1
+
+    assert date.value is None
+    assert list_edit.value == [1, 2]
+
+    assert container.asdict() == {"line": "c", "spin": 5, "check": True}
+    assert [w for w in container] == [line, spin, check]
+    del container[0]
+    assert [w for w in container] == [spin, check]
+    container.insert(1, line)
+    assert [w for w in container] == [spin, line, check]
+    assert line.parent is container
+
+
+def test_magicgui_himena_widgets(web_ui, tmp_path):
+    from cmap import Color, Colormap
+    from magicgui import widgets as mgw
+
+    from himena.web.magicgui import (
+        ColorEdit,
+        ColormapEdit,
+        FileEdit,
+        FloatEdit,
+        IntEdit,
+        IntListEdit,
+        ModelDrop,
+        SubWindowDrop,
+        ToggleSwitch,
+        TupleEdit,
+        use_nicegui_app,
+    )
+
+    win0 = web_ui.add_object("abc", type=StandardType.TEXT, title="text")
+    win1 = web_ui.add_object([[1, 2]], type=StandardType.TABLE, title="table")
+    with web_ui._backend_main_window._in_staging(), use_nicegui_app():
+        int_edit = IntEdit(value=3, min=0, max=10)
+        float_edit = FloatEdit(value=1.5)
+        int_list = IntListEdit(value=[1, 2])
+        switch = ToggleSwitch(value=True, text="flag")
+        color = ColorEdit(value="red")
+        cmap = ColormapEdit(value="viridis")
+        file_edit = FileEdit(mode="w", value=tmp_path / "a.txt")
+        tup = TupleEdit(value=(1, "a"))
+        win_drop = SubWindowDrop(types=[StandardType.TEXT])
+        model_drop = ModelDrop()
+        empty = mgw.EmptyWidget()
+    assert empty.parent is None
+
+    assert int_edit.value == 3
+    el = int_edit._widget._value_el
+    el.set_value("12")  # out of range
+    assert el.error == "12 is larger than the maximum 10."
+    el.set_value("abc")
+    assert el.error == "Not an integer."
+    with pytest.raises(ValueError):
+        int_edit.value  # noqa: B018
+    el.set_value("7")
+    assert el.error is None and int_edit.value == 7
+    int_edit._widget._on_arrow_key(_Event(1))
+    assert int_edit.value == 8
+
+    float_edit._widget._on_arrow_key(_Event(-1))
+    assert float_edit.value == pytest.approx(1.4)
+    assert int_list.value == [1, 2]
+    int_list.value = [3, 4, 5]
+    assert int_list.value == [3, 4, 5]
+    assert switch.value is True
+
+    assert color.value == Color("red")
+    assert isinstance(cmap.value, Colormap) and cmap.value.name.endswith("viridis")
+    assert file_edit.value == tmp_path / "a.txt"
+    assert tup.value == (1, "a")
+
+    assert win_drop.value is win0
+    assert [c for c in win_drop.choices] == [win0]
+    model_drop.value = win1
+    assert model_drop.value.value is not None
+    assert model_drop.value.type == StandardType.TABLE
+
+
+def test_widget_type_translation():
+    import inspect
+    from typing import Annotated, get_args
+
+    from himena.magicgui import SelectionEdit, SliderRangeGetter
+    from himena.web.magicgui import IntEdit, to_web_widget_type, translate_signature
+
+    def _qt_class(name):
+        return type(name, (), {"__module__": "himena.qt.magicgui._x"})
+
+    assert to_web_widget_type(_qt_class("IntEdit")) is IntEdit
+    assert to_web_widget_type("himena.qt.magicgui.IntEdit") is IntEdit
+    # backend-independent widgets are those of `himena.magicgui`
+    assert to_web_widget_type(_qt_class("SelectionEdit")) is SelectionEdit
+    assert to_web_widget_type("himena.qt.magicgui.SliderRangeGetter") is (
+        SliderRangeGetter
+    )
+    assert to_web_widget_type(SelectionEdit) is SelectionEdit
+    assert to_web_widget_type("LineEdit") == "LineEdit"
+    assert to_web_widget_type(int) is int
+    with pytest.raises(TypeError):
+        to_web_widget_type(_qt_class("QSomething"))
+
+    def func(
+        a: Annotated[int, {"widget_type": _qt_class("IntEdit"), "min": 1}],
+        b: Annotated[str, {"choices": ["x"]}],
+        c: int = 0,
+    ): ...
+
+    sig = translate_signature(inspect.signature(func))
+    a_typ, a_opts = get_args(sig.parameters["a"].annotation)
+    assert a_typ is int and a_opts == {"widget_type": IntEdit, "min": 1}
+    assert sig.parameters["b"].annotation == func.__annotations__["b"]
+    assert sig.parameters["c"].default == 0
+
+
+def test_parametric_window(web_ui):
+    import asyncio
+
+    from himena import WidgetDataModel
+    from himena.web._parametric import WebParametricWidget
+    from himena.web.magicgui import IntEdit, ToggleSwitch
+
+    def func(a: int = 1, b: str = "x", c: bool = False) -> WidgetDataModel:
+        return WidgetDataModel(value=f"{a}-{b}-{c}", type=StandardType.TEXT)
+
+    win = web_ui.add_function(func, title="func")
+    assert isinstance(widget := win.widget, WebParametricWidget)
+    central = widget._central_widget
+    assert isinstance(central["a"], IntEdit)
+    assert isinstance(central["c"], ToggleSwitch)
+    assert win.get_params() == {"a": 1, "b": "x", "c": False}
+    assert win.to_model().value == {"a": 1, "b": "x", "c": False}
+    central["a"].value = 4
+    # "Run" button, which runs the function in a worker thread
+    asyncio.run(widget._emit_run())
+    assert not win.is_alive
+    assert web_ui.tabs.current()[-1].to_model().value == "4-x-False"
+
+    # errors are reported, and the window is kept
+    win = web_ui.add_function(func, title="func")
+    win.widget._central_widget["a"]._widget._value_el.set_value("abc")
+    asyncio.run(win.widget._emit_run())
+    assert win.is_alive
+
+
+def test_parametric_window_preview(web_ui):
+    from himena import WidgetDataModel
+    from himena.web.magicgui import ToggleSwitch
+    from himena.widgets import SubWindow
+
+    def func(a: str = "a", is_previewing: bool = False) -> WidgetDataModel:
+        out = "preview" if is_previewing else a
+        return WidgetDataModel(value=out, type=StandardType.TEXT, title="out")
+
+    win = web_ui.add_function(func, preview=True)
+    assert not win.is_preview_enabled()
+    toggle = win.widget._central_widget[-1]
+    assert isinstance(toggle, ToggleSwitch)
+    toggle.value = True
+    assert win.is_preview_enabled()
+    assert isinstance(prev := win._preview_window_ref(), SubWindow)
+    assert prev.to_model().value == "preview"
+    assert web_ui._backend_main_window._sub_for(prev.widget).frame._props["preview"]
+    toggle.value = False
+    assert not prev.is_alive
+    toggle.value = True
+    win._emit_btn_clicked()
+    assert not win.is_alive
+    assert web_ui.tabs.current()[-1].to_model().value == "a"
+
+    # the result shown in the parametric window
+    win = web_ui.add_function(func, preview=True, result_as="below")
+    win.widget._central_widget[-1].value = True
+    assert win.widget._result_widget is not None
+    win.widget._central_widget[-1].value = False
+    assert win.widget._result_widget is None
+
+
+def test_user_input_dialog(web_ui):
+    def command():
+        return web_ui.exec_user_input_dialog(
+            {"a": int, "b": str, "c": bool}, title="Input"
+        )
+
+    def accept(dialog):
+        container = web_ui._backend_main_window._last_dialog_widget._magic_widget
+        container["a"].value = 12
+        container["b"].value = "xyz"
+        dialog.submit(True)
+
+    assert _run_with_dialog(web_ui, command, accept) == {
+        "a": 12,
+        "b": "xyz",
+        "c": False,
+    }
+    assert _run_with_dialog(web_ui, command, lambda d: d.submit(False)) is None
+    with pytest.raises(NotImplementedError):
+        command()  # not in a command
+
+
+def test_user_string_input_dialog(web_ui):
+    from nicegui import ui
+
+    def command():
+        return web_ui.exec_user_string_input_dialog("Rename", "new name", default="old")
+
+    def accept(dialog):
+        line = next(e for e in dialog.descendants() if isinstance(e, ui.input))
+        assert line.value == "old"
+        line.set_value("new")
+        dialog.submit(0)
+
+    res = _run_with_dialog(web_ui, command, accept)
+    assert res.input == "new" and res.choice is True
+    res = _run_with_dialog(web_ui, command, lambda d: d.submit(None))
+    assert res.choice is None
+
+
+def test_backend_independent_widgets(web_ui):
+    from typing import Annotated
+
+    from himena import WidgetDataModel
+    from himena.magicgui import SelectionEdit, SliderRangeGetter
+    from himena.standards.model_meta import TableMeta
+    from himena.utils.table_selection import SelectionType, table_selection_gui_option
+
+    table = web_ui.add_object(
+        [["1", "2"], ["3", "4"], ["5", "6"]],
+        type=StandardType.TABLE,
+        metadata=TableMeta(selections=[((0, 2), (1, 2))]),
+    )
+
+    def func(
+        sel: Annotated[SelectionType, table_selection_gui_option(table)],
+        rng: Annotated[tuple, {"widget_type": SliderRangeGetter, "getter": lambda: 3}],
+    ) -> WidgetDataModel:
+        return WidgetDataModel(value=f"{sel} {rng}", type=StandardType.TEXT)
+
+    win = web_ui.add_function(func, title="func")
+    central = win.widget._central_widget
+    assert isinstance(sel := central["sel"], SelectionEdit)
+    assert isinstance(rng := central["rng"], SliderRangeGetter)
+    sel._read_btn.clicked()
+    assert sel.value == ((0, 2), (1, 2))
+    rng._get_value_btn_min.clicked()
+    assert rng.value == (3, None)
+    win._emit_btn_clicked()
+    assert web_ui.tabs.current()[-1].to_model().value == "((0, 2), (1, 2)) (3, None)"
