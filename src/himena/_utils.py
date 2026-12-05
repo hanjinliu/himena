@@ -305,3 +305,26 @@ def doc_to_whats_this(doc: str):
     others = "\n".join(lines[1:])
     doc_dedent = dedent(first_line) + "\n" + dedent(others)
     return doc_dedent
+
+
+def raise_if_web_backend(backend_main_window, feature: str) -> None:
+    """Raise NotImplementedError if the backend main window is the web backend.
+
+    Some features are still implemented only with Qt. Creating a Qt widget without a
+    QApplication aborts the Python process, so it must be checked beforehand.
+    """
+    if type(backend_main_window).__module__.startswith("himena.web"):
+        raise NotImplementedError(f"{feature} is not available in the web backend yet.")
+
+
+def qt_application_exists() -> bool:
+    """True if a Qt application is running (without importing Qt)."""
+    import sys
+
+    if "qtpy" not in sys.modules:
+        return False
+    try:
+        from qtpy.QtWidgets import QApplication
+    except Exception:
+        return False
+    return QApplication.instance() is not None

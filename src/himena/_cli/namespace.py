@@ -26,6 +26,9 @@ class HimenaCliNamespace(argparse.Namespace):
     port: int = 49200
     quit: bool = False
     version: bool = False
+    web: bool = False
+    web_host: str = "127.0.0.1"
+    web_port: int = 49280
 
     def assert_args_not_given(self) -> None:
         if self.profile is not None or self.path is not None:
@@ -200,6 +203,21 @@ class HimenaArgumentParser(argparse.ArgumentParser):
         self.add_argument(
             "--version", "-v", action="store_true",
             help="Show the version and exit."
+        )
+        self.add_argument(
+            "--web", action="store_true",
+            help="Launch the web UI (requires `pip install himena[web]`).",
+        )
+        self.add_argument(
+            "--web-host", type=str, default="127.0.0.1",
+            help=(
+                "Host name of the web UI server. Use 0.0.0.0 only if you trust all the "
+                "machines in the network, because the UI can run any Python code."
+            ),
+        )
+        self.add_argument(
+            "--web-port", type=int, default=49280,
+            help="Port number of the web UI server.",
         )
         # fmt: on
 

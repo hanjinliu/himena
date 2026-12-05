@@ -1,6 +1,5 @@
 from importlib import import_module
 import sys
-import qtpy
 from himena.consts import MenuId
 from himena.widgets import MainWindow
 from himena.types import ClipboardDataModel
@@ -79,10 +78,15 @@ def show_about(ui: MainWindow) -> None:
 
     # add Qt dependency (such as pyqt6=6.10.0)
     lines.append("<b>Qt:</b>")
-    lines.append(f"&nbsp;&nbsp;qtpy={qtpy.__version__}")
-    qt_ver = qtpy.PYQT_VERSION or qtpy.PYSIDE_VERSION
-    qt_api = qtpy.API
-    lines.append(f"&nbsp;&nbsp;{qt_api}={qt_ver}")
+    try:
+        import qtpy
+    except Exception:  # qtpy raises an error if no Qt binding is installed
+        lines.append("&nbsp;&nbsp;not available")
+    else:
+        lines.append(f"&nbsp;&nbsp;qtpy={qtpy.__version__}")
+        qt_ver = qtpy.PYQT_VERSION or qtpy.PYSIDE_VERSION
+        qt_api = qtpy.API
+        lines.append(f"&nbsp;&nbsp;{qt_api}={qt_ver}")
 
     lines.append("<b>Python:</b>")
     lines.append(f"&nbsp;&nbsp;{sys.version}")

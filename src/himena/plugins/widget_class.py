@@ -1,4 +1,5 @@
 from functools import wraps
+import sys
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, overload, TypeVar, TYPE_CHECKING
@@ -74,11 +75,14 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
     - `widget_activated_callback(self)`:
     - `widget_closed_callback(self)`:
     - `widget_resized_callback(self, size_old, size_new)`:
+
+    The widget class is registered to the backend it is written for: classes that
+    inherit a NiceGUI element are registered to the web backend, others to the Qt
+    backend. Set `__himena_backend__ = "web"` (or `"qt"`) to specify it explicitly.
     """
 
     def inner(wcls):
-        import himena.qt
-
+        backend = _infer_backend(wcls)
         widget_id = get_widget_class_id(wcls)
         is_multi_registration = False
         if existing_class := _WIDGET_ID_TO_WIDGET_CLASS.get(widget_id):
@@ -90,7 +94,11 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
                     f"{existing_class}; you must assign a unique ID for each class."
                 )
         _WIDGET_ID_TO_WIDGET_CLASS[widget_id] = wcls
-        himena.qt.register_widget_class(type_, wcls, priority=priority)
+        if backend == "web":
+            from himena.web.registry import register_widget_class as _register
+        else:
+            from himena.qt import register_widget_class as _register
+        _register(type_, wcls, priority=priority)
         fn = OpenDataInFunction(type_, wcls)
         reg = AppActionRegistry.instance()
         reg.add_action(fn.to_action(), is_dynamic=True)
@@ -118,13 +126,31 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
 
 def widget_classes() -> MappingProxyType[str, type]:
     """Get the mapping of widget ID to widget class."""
-    from himena.qt.registry._api import _APP_TYPE_TO_QWIDGET
-
     out = {}
-    for widget_list in _APP_TYPE_TO_QWIDGET.values():
-        for item in widget_list:
-            out[item.type] = item.widget_class
+    # only look into the registries of the backends already in use
+    if (qt_api := sys.modules.get("himena.qt.registry._api")) is not None:
+        for widget_list in qt_api._APP_TYPE_TO_QWIDGET.values():
+            for item in widget_list:
+                out[item.type] = item.widget_class
+    if (web_reg := sys.modules.get("himena.web.registry")) is not None:
+        for type_, widget_class in web_reg.iter_widget_classes():
+            out[type_] = widget_class
     return MappingProxyType(out)
+
+
+def _infer_backend(wcls: type | Callable) -> str:
+    """Infer the GUI backend that the widget class (or factory) is written for."""
+    if (backend := getattr(wcls, "__himena_backend__", None)) is not None:
+        if backend not in ("qt", "web"):
+            raise ValueError(
+                f"`__himena_backend__` must be 'qt' or 'web', got {backend!r}."
+            )
+        return backend
+    # a factory function is regarded as a Qt widget unless specified
+    for base in getattr(wcls, "__mro__", ()):
+        if (base.__module__ or "").split(".")[0] == "nicegui":
+            return "web"
+    return "qt"
 
 
 class OpenDataInFunction:

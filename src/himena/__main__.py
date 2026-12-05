@@ -95,6 +95,8 @@ def _main(args: HimenaCliNamespace):
 
     # now it's ready to start the GUI
     app_prof = load_app_profile(prof_name, create_default=args.profile is None)
+    if args.web:
+        return _launch_web(app_prof, args)
     attrs = {
         "print_import_time": args.import_time,
         "host": args.host,
@@ -113,6 +115,26 @@ def _main(args: HimenaCliNamespace):
         if lock is not None:
             lock.close()
             Path(lock.name).unlink(missing_ok=True)
+
+
+def _launch_web(prof: "AppProfile", args: HimenaCliNamespace):
+    """Launch the web UI (inter-process communication is not supported yet)."""
+    from himena.core import _new_window_impl
+
+    attrs = {
+        "print_import_time": args.import_time,
+        "web_host": args.web_host,
+        "web_port": args.web_port,
+    }
+    ui, results = _new_window_impl(prof, backend="web", app_attributes=attrs)
+    if (path := args.abs_path()) is not None:
+        ui.read_file(path)
+    if args.run is not None:
+        ui.run_script(args.run)
+    ui.show(run=False)
+    for result in results:
+        result.call_startup(ui)
+    ui.show(run=not _is_testing())
 
 
 def _send_or_create_window(

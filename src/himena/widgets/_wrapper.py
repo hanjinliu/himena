@@ -657,6 +657,9 @@ class SubWindow(WidgetWrapper[_W], Layout):
         return self
 
     def _switch_to_file_watch_mode(self):
+        from himena._utils import raise_if_web_backend
+
+        raise_if_web_backend(self._main_window(), "Watching files")
         # TODO: don't use Qt in the future
         from himena.qt._qtwatchfiles import QWatchFileObject
 

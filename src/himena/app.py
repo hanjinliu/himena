@@ -194,6 +194,10 @@ def get_event_loop_handler(
 ) -> EventLoopHandler:
     if backend == "qt":
         return QtEventLoopHandler.create(app_name, host, port)
+    elif backend == "web":
+        from himena.web._server import WebEventLoopHandler
+
+        return WebEventLoopHandler.create(app_name, host, port)
     else:
         return EmptyEventLoopHandler.create(app_name, host, port)
 

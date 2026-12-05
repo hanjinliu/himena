@@ -1,0 +1,597 @@
+/* Style of the himena web main window.
+
+   Colors are given by the CSS variables "--himena-*" that the main window defines from
+   the himena Theme (see WebMainWindow._update_widget_theme). */
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+.nicegui-content {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.himena-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+  font-size: 13px;
+  z-index: 1;
+}
+
+/* ---------------- menubar and toolbars ---------------- */
+
+.himena-menubar-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+  min-height: 28px;
+  flex: none;
+}
+
+.himena-menubar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.himena-menubar-button {
+  min-height: 24px !important;
+  padding: 0 8px !important;
+  font-size: 13px;
+  font-weight: normal;
+  border-radius: 4px;
+  color: var(--himena-foreground);
+}
+
+.himena-menubar-button.himena-menubar-open {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-menu {
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 6px;
+  min-width: 160px;
+}
+
+.himena-menu-item {
+  min-height: 24px !important;
+  padding: 2px 10px 2px 4px !important;
+  font-size: 13px;
+}
+
+/* The focus helper of Quasar is an absolutely positioned overlay; an opaque background
+   on it would hide the item text, so the item itself is highlighted instead. */
+.himena-menu-item > .q-focus-helper {
+  display: none;
+}
+
+.himena-menu-item.q-manual-focusable--focused,
+.himena-menu-item:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-menu-check {
+  min-width: 18px !important;
+  padding-right: 4px !important;
+}
+
+.himena-menu-shortcut {
+  color: var(--himena-foreground-dim) !important;
+  font-size: 12px;
+  padding-left: 24px !important;
+}
+
+.himena-menu-separator {
+  background-color: var(--himena-foreground-dim);
+  opacity: 0.4;
+  margin: 2px 6px;
+}
+
+.himena-toolbar-row {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+  flex: none;
+}
+
+.himena-toolbar {
+  display: flex;
+  align-items: center;
+}
+
+.himena-toolbar-button {
+  min-height: 26px !important;
+  min-width: 26px !important;
+  padding: 2px 4px !important;
+  color: var(--himena-foreground);
+}
+
+.himena-toolbar-button.himena-checked {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-toolbar-icon {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  background-color: currentColor;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+}
+
+.himena-toolbar-text {
+  font-size: 12px;
+}
+
+.himena-toolbar-separator {
+  margin: 4px 4px;
+  background-color: var(--himena-foreground-dim);
+}
+
+.himena-control-stack {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ---------------- dock layout (side panels) ---------------- */
+
+.himena-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.himena-splitter {
+  width: 100%;
+  height: 100%;
+}
+
+.himena-splitter > .q-splitter__panel {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-splitter > .q-splitter__separator {
+  background-color: var(--himena-foreground-dim);
+}
+
+.himena-splitter.himena-collapsed > .q-splitter__separator {
+  display: none;
+}
+
+.himena-side-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--himena-background);
+}
+
+.himena-side-panel-header {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  min-height: 26px;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+  background-color: var(--himena-background-dim);
+  overflow-x: auto;
+}
+
+.himena-side-panel-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 12px;
+  border-bottom: 2px solid transparent;
+  user-select: none;
+}
+
+.himena-side-panel-tab:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-side-panel-tab.himena-active {
+  border-bottom-color: var(--himena-base-color);
+}
+
+.himena-side-panel-close {
+  margin-left: 6px;
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+.himena-side-panel-close:hover {
+  opacity: 1;
+}
+
+.himena-side-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.himena-dock-content {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.himena-dock-content > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---------------- tabs ---------------- */
+
+.himena-center {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.himena-tabbar {
+  display: flex;
+  align-items: flex-end;
+  flex: none;
+  min-height: 26px;
+  padding: 2px 4px 0 4px;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.himena-tab {
+  display: flex;
+  align-items: center;
+  max-width: 220px;
+  padding: 2px 6px 2px 10px;
+  margin-right: 2px;
+  border: 1px solid var(--himena-foreground-dim);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  background-color: var(--himena-background-dim);
+}
+
+.himena-tab:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-tab-active {
+  background: linear-gradient(var(--himena-highlight-strong), var(--himena-highlight-dim));
+}
+
+.himena-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.himena-tab-close {
+  margin-left: 8px;
+  font-size: 10px;
+  opacity: 0.5;
+}
+
+.himena-tab-close:hover {
+  opacity: 1;
+}
+
+.himena-tab-rename {
+  width: 120px;
+  font-size: 12px;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background);
+}
+
+.himena-tab-add {
+  padding: 0 8px 2px 8px;
+  cursor: pointer;
+  font-size: 16px;
+  user-select: none;
+  opacity: 0.7;
+}
+
+.himena-tab-add:hover {
+  opacity: 1;
+}
+
+.himena-tab-stack {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.himena-tab-area {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: var(--himena-background-dim);
+}
+
+.himena-empty-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--himena-foreground-dim);
+  pointer-events: none;
+  font-size: 14px;
+  gap: 4px;
+}
+
+/* ---------------- sub-windows ---------------- */
+
+.himena-subwindow {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--himena-background);
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.himena-subwindow.himena-active {
+  border-color: var(--himena-base-color);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.himena-subwindow.himena-preview {
+  border-style: dashed;
+}
+
+.himena-subwindow.himena-state-max,
+.himena-subwindow.himena-state-full {
+  border-radius: 0;
+}
+
+.himena-subwindow-titlebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  cursor: default;
+  user-select: none;
+  background: linear-gradient(var(--himena-background), var(--himena-background-dim));
+  border-bottom: 1px solid var(--himena-foreground-dim);
+}
+
+.himena-subwindow.himena-active > .himena-subwindow-titlebar {
+  background: linear-gradient(var(--himena-highlight-strong), var(--himena-background-dim));
+}
+
+.himena-subwindow-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.himena-subwindow-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background);
+}
+
+.himena-subwindow-buttons {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.himena-subwindow-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.himena-subwindow-button:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-subwindow-icon {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.himena-subwindow-close:hover {
+  background-color: #d9534f;
+  color: white;
+}
+
+.himena-subwindow-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.himena-subwindow-body > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.himena-tab-area.himena-single-window .himena-subwindow {
+  border: none;
+  box-shadow: none;
+}
+
+.himena-resizer {
+  position: absolute;
+  z-index: 2;
+}
+
+.himena-resizer-r {
+  top: 0;
+  right: 0;
+  width: 5px;
+  height: 100%;
+  cursor: ew-resize;
+}
+
+.himena-resizer-b {
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.himena-resizer-rb {
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* ---------------- status bar ---------------- */
+
+.himena-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-top: 1px solid var(--himena-foreground-dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.himena-status-tip {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.himena-job {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------------- notifications ---------------- */
+
+.himena-notification-area {
+  position: fixed;
+  right: 12px;
+  bottom: 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 6000;
+  max-width: 420px;
+}
+
+.himena-notification {
+  background-color: var(--himena-background);
+  color: var(--himena-foreground);
+  border: 1px solid var(--himena-foreground-dim);
+  border-left: 4px solid var(--himena-base-color);
+  padding: 6px 10px;
+  gap: 4px;
+}
+
+.himena-notification.himena-error {
+  border-left-color: #d9534f;
+}
+
+.himena-notification.himena-warning {
+  border-left-color: #f0ad4e;
+}
+
+.himena-notification-title {
+  font-weight: bold;
+  flex: 1 1 auto;
+}
+
+.himena-notification-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+/* ---------------- control widgets ---------------- */
+
+.himena-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.himena-control .q-field--dense .q-field__control,
+.himena-control .q-field--dense .q-field__marginal {
+  min-height: 24px;
+  height: 24px;
+}
+
+.himena-control-select {
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+
+.himena-control-select:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-control-select .q-field__native,
+.himena-control-select .q-field__native span {
+  color: var(--himena-foreground);
+  min-height: 24px;
+  padding: 0;
+}
+
+.himena-text-edit .nicegui-codemirror {
+  height: auto;
+}

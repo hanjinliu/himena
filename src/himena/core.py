@@ -68,6 +68,7 @@ def _new_window_impl(
     plugins = [p for p in plugins if p not in app_prof.plugins]  # filter duplicates
     plugins = app_prof.plugins + plugins
     _init_backend(backend)
+    plugins = _plugins_for_backend(plugins, backend)
     install_default_configs()
     results = install_plugins(model_app, plugins)
 
@@ -96,6 +97,49 @@ def _init_backend(backend: str):
     # This function needed for proper import time calculation
     if backend == "qt":
         import himena.qt  # noqa: F401
+    elif backend == "web":
+        import himena.web  # noqa: F401
+
+
+# Built-in plugins that import Qt widgets at the module level (for magicgui GUIs).
+_QT_ONLY_BUILTIN_PLUGINS = frozenset(
+    [
+        "himena_builtins.tools.conversions",
+        "himena_builtins.tools.image",
+        "himena_builtins.tools.plot",
+    ]
+)
+
+
+def _plugins_for_backend(plugins: list[str], backend: str) -> list[str]:
+    """Convert the plugin list for the backend.
+
+    Plugins are listed for the Qt backend in the app profile. For the web backend,
+    Qt widget plugins such as "himena_builtins.qt.text" are replaced with their web
+    counterparts ("himena_builtins.web.text") if exist, otherwise skipped.
+    """
+    if backend != "web":
+        return plugins
+    from importlib.util import find_spec
+
+    out: list[str] = []
+    for name in plugins:
+        if name in _QT_ONLY_BUILTIN_PLUGINS:
+            _LOGGER.info("Plugin %r is skipped in the web backend.", name)
+            continue
+        if name.endswith(".py") or ".qt." not in f".{name}.":
+            out.append(name)
+            continue
+        web_name = f".{name}.".replace(".qt.", ".web.", 1)[1:-1]
+        try:
+            found = find_spec(web_name) is not None
+        except ModuleNotFoundError:
+            found = False
+        if found:
+            out.append(web_name)
+        else:
+            _LOGGER.info("Plugin %r is skipped in the web backend.", name)
+    return list(dict.fromkeys(out))
 
 
 def create_model(
@@ -311,6 +355,10 @@ def _get_main_window(backend: str, *args, **kwargs) -> MainWindow:
         from himena.qt import MainWindowQt
 
         return MainWindowQt(*args, **kwargs)
+    elif backend == "web":
+        from himena.web import MainWindowWeb
+
+        return MainWindowWeb(*args, **kwargs)
     elif backend == "mock":
         from himena.mock import MainWindowMock
 
