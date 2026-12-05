@@ -36,7 +36,10 @@ def test_main_window_basics(web_ui):
     titles = [menu["title"] for menu in backend._menubar._props["menus"]]
     assert titles[:5] == ["File", "Window", "View", "Tools", "Go"]
     assert len(backend._toolbar._props["items"]) > 0
-    assert "Ctrl+KeyO" in backend._menubar._props["keymap"]
+    if sys.platform == "darwin":
+        assert "Meta+KeyO" in backend._menubar._props["keymap"]
+    else:
+        assert "Ctrl+KeyO" in backend._menubar._props["keymap"]
 
 
 def test_text_edit_round_trip(web_ui):
