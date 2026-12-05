@@ -23,24 +23,42 @@ class ColorOrColorCycleEdit(ValuedContainerWidget):
             False, options={"text": "use color cycle"}
         )
         self._color = type_map.create_widget(Color("black"))
-        self._color_cycle = type_map.create_widget(
-            Colormap("tab10"),
-            options={
-                "defaults": [
-                    "tab10",
-                    "tab10_colorblind",
-                    "tab20",
-                    "colorbrewer:Accent",
-                    "colorbrewer:Dark2",
-                    "colorbrewer:Paired",
-                    "colorbrewer:Pastel1",
-                    "colorbrewer:Pastel2",
-                    "colorbrewer:Set1",
-                    "colorbrewer:Set2",
-                    "colorbrewer:Set3",
-                ]
-            },
+        self._color_cycle = type_map.get_widget_class(
+            annotation=Colormap,
+        )[0](
+            value="tab10",
+            defaults=[
+                "tab10",
+                "tab10_colorblind",
+                "tab20",
+                "colorbrewer:Accent",
+                "colorbrewer:Dark2",
+                "colorbrewer:Paired",
+                "colorbrewer:Pastel1",
+                "colorbrewer:Pastel2",
+                "colorbrewer:Set1",
+                "colorbrewer:Set2",
+                "colorbrewer:Set3",
+            ],
         )
+        # self._color_cycle = type_map.create_widget(
+        #     value=Colormap("tab10"),
+        #     options={
+        #         "defaults": [
+        #             "tab10",
+        #             "tab10_colorblind",
+        #             "tab20",
+        #             "colorbrewer:Accent",
+        #             "colorbrewer:Dark2",
+        #             "colorbrewer:Paired",
+        #             "colorbrewer:Pastel1",
+        #             "colorbrewer:Pastel2",
+        #             "colorbrewer:Set1",
+        #             "colorbrewer:Set2",
+        #             "colorbrewer:Set3",
+        #         ]
+        #     },
+        # )
         super().__init__(
             value,
             widgets=[self._use_color_cycle, self._color, self._color_cycle],

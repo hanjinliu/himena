@@ -32,13 +32,7 @@ def get_colormaps(category: str = "qualitative") -> list[str]:
 
 def get_magicgui_type_map(backend: str | None = None) -> TypeMap:
     if backend is None:
-        mgui_backend = use_app().backend_name
-        if mgui_backend == "qt":
-            backend = "qt"
-        elif mgui_backend == "nicegui":
-            backend = "web"
-        else:
-            raise ValueError(f"Unsupported backend: {mgui_backend}")
+        backend = _get_backend_name()
     match backend.split(".")[0]:
         case "qt":
             from himena.qt.magicgui import get_type_map
@@ -47,3 +41,26 @@ def get_magicgui_type_map(backend: str | None = None) -> TypeMap:
         case _:
             raise ValueError(f"Unsupported backend: {backend}")
     return get_type_map()
+
+
+def get_magicgui_widget_class(name: str, backend: str | None = None):
+    if backend is None:
+        backend = _get_backend_name()
+    match backend.split(".")[0]:
+        case "qt":
+            from himena.qt import magicgui as _mgui
+        case "web":
+            from himena.web import magicgui as _mgui
+        case _:
+            raise ValueError(f"Unsupported backend: {backend}")
+    return getattr(_mgui, name)
+
+
+def _get_backend_name() -> str:
+    mgui_backend = use_app().backend_name
+    if mgui_backend == "qt":
+        return "qt"
+    elif mgui_backend == "nicegui":
+        return "web"
+    else:
+        raise ValueError(f"Unsupported backend: {mgui_backend}")

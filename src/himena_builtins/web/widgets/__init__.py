@@ -9,6 +9,7 @@ from himena_builtins.web.widgets.dataframe import (
 )
 from himena_builtins.web.widgets.array import WebArrayView
 from himena_builtins.web.widgets.function import WebFunctionEdit
+from himena_builtins.web.widgets.image import WebImageView, WebImageLabelView
 
 __all__ = [
     "WebTextEdit",
@@ -23,4 +24,6 @@ __all__ = [
     "DataFrameConfigs",
     "WebArrayView",
     "WebFunctionEdit",
+    "WebImageView",
+    "WebImageLabelView",
 ]

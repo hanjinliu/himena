@@ -108,16 +108,6 @@ def _init_backend(backend: str):
             import himena.web  # noqa: F401
 
 
-# Built-in plugins that import Qt widgets at the module level (for magicgui GUIs).
-_QT_ONLY_BUILTIN_PLUGINS = frozenset(
-    [
-        "himena_builtins.tools.conversions",
-        "himena_builtins.tools.image",
-        "himena_builtins.tools.plot",
-    ]
-)
-
-
 def _plugins_for_backend(plugins: list[str], backend: str) -> list[str]:
     """Filter the plugin list for the backend.
 
@@ -130,9 +120,7 @@ def _plugins_for_backend(plugins: list[str], backend: str) -> list[str]:
         return plugins
     out: list[str] = []
     for name in plugins:
-        if name in _QT_ONLY_BUILTIN_PLUGINS or (
-            not name.endswith(".py") and ".qt." in f".{name}."
-        ):
+        if not name.endswith(".py") and ".qt." in f".{name}.":
             _LOGGER.info("Plugin %r is skipped in the web backend.", name)
             continue
         out.append(name)

@@ -287,15 +287,19 @@ def test_plugins_for_backend():
         "himena_builtins.qt.basic",
         "himena_builtins.tools.text",
         "himena_builtins.tools.image",
+        "himena_builtins.tools.plot",
         "my_plugin.qt.widgets",
     ]
     assert _plugins_for_backend(plugins, "qt") == plugins
     # widget_impl plugins select the implementation (if any) when installed
-    assert _plugins_for_backend(plugins, "web") == [
+    expected = [
         "himena_builtins.widget_impl.text",
         "himena_builtins.widget_impl.image",
         "himena_builtins.tools.text",
+        "himena_builtins.tools.plot",
     ]
+    assert _plugins_for_backend(plugins, "web") == expected
+    assert _plugins_for_backend(plugins, "web.native") == expected
 
 
 def test_widget_impl_plugins():
@@ -304,7 +308,7 @@ def test_widget_impl_plugins():
     result = _install_one("himena_builtins.widget_impl.text", False, "web")
     assert result is not None and result.error is None
     # no web implementation
-    assert _install_one("himena_builtins.widget_impl.image", False, "web") is None
+    assert _install_one("himena_builtins.widget_impl.stack", False, "web") is None
 
 
 def test_keybinding_to_js():
@@ -712,6 +716,37 @@ def test_matplotlib_figure(web_ui):
     assert win.widget.figure is fig
     assert win.to_model().value is fig
     assert not Gcf.get_all_fig_managers()
+
+
+@pytest.mark.parametrize("backend", ["web", "web.native"])
+def test_plot_commands(tmp_path, backend):
+    import asyncio
+
+    import numpy as np
+
+    from himena.core import new_window
+    from himena.profile import patch_user_data_dir
+    from himena.web._parametric import WebParametricWidget
+
+    pytest.importorskip("matplotlib")
+    with patch_user_data_dir(tmp_path):
+        ui = new_window(backend=backend)
+        try:
+            commands = ui.model_app.commands
+            for kind in ["scatter", "line", "bar", "histogram", "edit"]:
+                assert f"builtins:plot:{kind}" in commands
+            table = np.array([["x", "y"], ["0", "1"], ["1", "4"], ["2", "9"]])
+            win = ui.add_object(table, type=StandardType.TABLE, title="t")
+            ui.exec_action("builtins:plot:scatter", window_context=win)
+            param_win = ui.tabs.current()[-1]
+            assert isinstance(param_win.widget, WebParametricWidget)
+            asyncio.run(param_win.widget._emit_run())
+            assert not param_win.is_alive
+            out = ui.tabs.current()[-1]
+            assert out.model_type() == StandardType.PLOT
+            assert out.title == "Plot of t"
+        finally:
+            ui.close()
 
 
 # ------------------------------------------------------------------------------
@@ -1372,3 +1407,213 @@ def test_basic_widgets_are_registered():
 
     result = _install_one("himena_builtins.widget_impl.basic", False, "web")
     assert result is not None and result.error is None
+
+
+def _emit(element, event_type: str, args):
+    """Simulate an event emitted by the element in the browser."""
+    from nicegui import events
+
+    for listener in list(element._event_listeners.values()):
+        if listener.type == event_type:
+            ev = events.GenericEventArguments(
+                sender=element, client=element.client, args=args
+            )
+            events.handle_event(listener.handler, ev)
+
+
+def test_image_view(web_ui):
+    import numpy as np
+    from PIL import Image
+
+    from himena.standards import roi
+    from himena.standards.model_meta import DimAxis, ImageMeta
+    from himena_builtins.web.widgets import WebImageView
+
+    arr = np.arange(2 * 32 * 48, dtype=np.uint16).reshape(2, 32, 48)
+    axes = [
+        DimAxis(name="t"),
+        DimAxis(name="y"),
+        DimAxis(name="x", scale=0.5, unit="um"),
+    ]
+    rois = roi.RoiListModel(
+        items=[roi.RectangleRoi(x=1, y=2, width=3, height=4, name="r0")],
+        indices=np.array([[1]], dtype=np.int32),
+        axis_names=["t"],
+    )
+    win = web_ui.add_object(
+        arr,
+        type=StandardType.IMAGE,
+        metadata=ImageMeta(axes=axes, rois=rois),
+        title="img",
+    )
+    view = win.widget
+    assert isinstance(view, WebImageView)
+    image = view.image
+    # the slice is shown as a gray PIL image, which is sent as a file
+    assert isinstance(image.source, Image.Image)
+    assert image.source.size == (48, 32)
+    assert image.source.mode == "L"
+    assert not image._props["src"].startswith("data:")
+    assert view.dims_slider.count() == 1
+    assert view.dims_slider.axis_names() == ["t"]
+    assert view.current_channel().clim == (0, 32 * 48 - 1)
+
+    # slider
+    src_0 = image._props["src"]
+    view.set_indices(1)
+    assert view.dims_slider.value() == (1,)
+    assert image._props["src"] != src_0
+
+    # hover: the element of 96x80 px shows the image at 2x, with margins of 8 px in y
+    _emit(image, "mousemove", [7.0, 12.4, 96.0, 80.0])
+    info = view.control_widget()._hover_info.text
+    assert info.startswith("x=3 (1.50 um), y=2 (2.0)")
+    assert f"value={32 * 48 + 2 * 48 + 3}" in info
+    _emit(image, "mousemove", [7.0, 2.0, 96.0, 80.0])  # in the margin
+    assert view.control_widget()._hover_info.text.startswith("(2, 32, 48), uint16")
+    _emit(image, "mousemove", [7.0, 12.4, 96.0, 80.0])
+    _emit(image, "mouseleave", None)
+    assert view.control_widget()._hover_info.text.startswith("(2, 32, 48), uint16")
+
+    # interpolation
+    assert "himena-pixelated" in image.classes
+    view.control_widget()._toggle_interpolation()
+    assert "himena-pixelated" not in image.classes
+
+    # round trip (ROIs are not shown, but kept in the model)
+    model = win.to_model()
+    assert model.metadata.current_indices == (1, None, None)
+    assert [a.name for a in model.metadata.axes] == ["t", "y", "x"]
+    assert model.metadata.interpolation == "linear"
+    assert [r.name for r in model.metadata.unwrap_rois()] == ["r0"]
+    win2 = web_ui.add_data_model(model)
+    view2 = win2.widget
+    assert view2.dims_slider.value() == (1,)
+    assert view2.current_channel().clim == view.current_channel().clim
+    assert "himena-pixelated" not in view2.image.classes
+    assert [r.name for r in win2.to_model().metadata.unwrap_rois()] == ["r0"]
+
+
+def test_image_view_channels(web_ui):
+    import numpy as np
+
+    from himena.standards.model_meta import ImageMeta
+    from himena_builtins.web.widgets import WebImageView
+
+    arr = np.zeros((3, 8, 10), dtype=np.float32)
+    arr[0] = 1.0
+    arr[1, 2:4] = 2.0
+    win = web_ui.add_object(
+        arr, type=StandardType.IMAGE, metadata=ImageMeta(channel_axis=0)
+    )
+    view = win.widget
+    assert isinstance(view, WebImageView)
+    ctrl = view.control_widget()
+    assert ctrl._chn_mode.value == "Comp."
+    assert len(ctrl._chn_switches) == 3
+    assert [ch.colormap.name for ch in view._channels] == [
+        "cmap:green", "cmap:magenta", "cmap:cyan"
+    ]  # fmt: skip
+    assert all(im.visible for im in view._current_image_slices)
+    ctrl.toggle_channel(2)
+    assert [im.visible for im in view._current_image_slices] == [True, False, True]
+    ctrl.toggle_channel(0)
+    assert all(im.visible for im in view._current_image_slices)
+    ctrl._chn_mode.set_value("Mono")
+    assert [im.visible for im in view._current_image_slices] == [True, False, False]
+    view.set_indices(1)
+    assert [im.visible for im in view._current_image_slices] == [False, True, False]
+    ctrl._chn_mode.set_value("Gray")
+    assert ctrl.is_gray_mode()
+    model = win.to_model()
+    assert model.metadata.channel_axis == 0
+    assert len(model.metadata.channels) == 3
+
+    # RGB
+    rgb = np.zeros((8, 10, 3), dtype=np.uint8)
+    rgb[..., 0] = 255
+    win = web_ui.add_object(
+        rgb, type=StandardType.IMAGE, metadata=ImageMeta(is_rgb=True)
+    )
+    view = win.widget
+    ctrl = view.control_widget()
+    assert ctrl._chn_mode.value == "Color"
+    assert not ctrl._chn_vis.visible
+    assert view.dims_slider.count() == 0
+    assert view.image.source.size == (10, 8)
+    assert view.image.source.mode == "RGB"
+    model = win.to_model()
+    assert model.metadata.is_rgb
+    assert len(model.metadata.axes) == 3
+
+    # complex
+    cpx = np.ones((4, 5), dtype=np.complex64) * (3 + 4j)
+    win = web_ui.add_object(cpx, type=StandardType.IMAGE)
+    ctrl = win.widget.control_widget()
+    assert ctrl._cmp_mode.visible
+    assert win.widget.current_channel().clim == (5.0, 5.0)
+
+
+def test_image_conversion():
+    import numpy as np
+    from cmap import Colormap
+
+    from himena_builtins._image_utils import ChannelInfo
+    from himena_builtins.web.widgets._image import apply_colormap, to_pil_image
+
+    rng = np.random.default_rng(0)
+    for arr, clim in [
+        (rng.integers(0, 4000, (16, 20)).astype(np.uint16), (100.0, 3000.0)),
+        (rng.normal(0, 1, (16, 20)).astype(np.float32), (-1.5, 2.0)),
+    ]:
+        for name in ["gray", "viridis", "cmap:magenta"]:
+            ch = ChannelInfo(name="", clim=clim, colormap=Colormap(name))
+            expected = ch.transform_image_2d(arr, np.abs)
+            np.testing.assert_array_equal(
+                apply_colormap(arr, clim, Colormap(name)), expected
+            )
+    nan = np.array([[np.nan, 1.0]])
+    assert apply_colormap(nan, (0, 1), Colormap("gray")).tolist() == [
+        [[0, 0, 0, 0], [255, 255, 255, 255]]
+    ]
+    assert apply_colormap(nan, (1, 1), Colormap("gray")) is None
+
+    # channels are reduced, and the PNG is compressed fast
+    rgba = np.full((4, 5, 4), 255, dtype=np.uint8)
+    assert to_pil_image(rgba).mode == "L"
+    rgba[0, 0, 0] = 0
+    assert to_pil_image(rgba).mode == "RGB"
+    rgba[0, 0, 3] = 0
+    img = to_pil_image(rgba)
+    assert img.mode == "RGBA"
+    assert img.encoderinfo == {"compress_level": 1}
+
+
+def test_image_label_view(web_ui):
+    import numpy as np
+
+    from himena_builtins.web.widgets import WebImageLabelView
+
+    labels = np.zeros((10, 12), dtype=np.uint8)
+    labels[2:5, 3:6] = 1
+    labels[6:8, 1:9] = 2
+    win = web_ui.add_object(labels, type=StandardType.IMAGE_LABELS)
+    view = win.widget
+    assert isinstance(view, WebImageLabelView)
+    assert view.image.source.mode == "RGBA"
+    rgba = view._composite(view._current_image_slices)
+    assert rgba[0, 0, 3] == 0
+    assert rgba[3, 4, 3] == round(255 * 0.6)
+    view.control_widget()._opacity.set_value(1.0)
+    rgba = view._composite(view._current_image_slices)
+    assert rgba[3, 4, 3] == 255
+    assert win.to_model().type == StandardType.IMAGE_LABELS
+
+
+def test_image_widgets_are_registered():
+    from himena.plugins.install import _install_one
+
+    result = _install_one("himena_builtins.widget_impl.image", False, "web")
+    assert result is not None and result.error is None
+    # ROIs are not supported in the web backend
+    assert _install_one("himena_builtins.widget_impl.rois", False, "web") is None

@@ -181,6 +181,7 @@ class WebEventLoopHandler(EventLoopHandler):
                 show_welcome_message=True,
                 reconnect_timeout=_RECONNECT_TIMEOUT_FOREVER,
                 native=self._is_native,
+                window_size=(1000, 720) if self._is_native else None,
             )
         finally:
             self._is_running = False
