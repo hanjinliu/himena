@@ -76,7 +76,9 @@ testing = [
   "xarray",
   "zarr",
   "click!=8.3.0",
-  "himena[all]"
+  "himena[all]",
+  "himena[pyqt6]",
+  "himena[web]",
 ]
 
 docs = [
