@@ -63,7 +63,11 @@ class Bar(PlotModelXY):
     edge: Edge = Field(default_factory=Edge, description="Properties of the bars.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import (
+            EdgePropertyEdit,
+            FacePropertyEdit,
+            get_magicgui_widget_class,
+        )
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -71,7 +75,7 @@ class Bar(PlotModelXY):
             "orient": {
                 "choices": ["vertical", "horizontal"],
                 "value": self.orient,
-                "widget_type": ToggleButtons,
+                "widget_type": get_magicgui_widget_class("ToggleButtons"),
             },
             "face": {"widget_type": FacePropertyEdit, "value": self.face.model_dump()},
             "edge": {"widget_type": EdgePropertyEdit, "value": self.edge.model_dump()},
@@ -111,14 +115,18 @@ class Band(BasePlotModel):
     edge: Edge = Field(default_factory=Edge, description="Properties of the band edge.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import (
+            EdgePropertyEdit,
+            FacePropertyEdit,
+            get_magicgui_widget_class,
+        )
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
             "orient": {
                 "choices": ["vertical", "horizontal"],
                 "value": self.orient,
-                "widget_type": ToggleButtons,
+                "widget_type": get_magicgui_widget_class("ToggleButtons"),
             },
             "face": {"widget_type": FacePropertyEdit, "value": self.face.model_dump()},
             "edge": {"widget_type": EdgePropertyEdit, "value": self.edge.model_dump()},
@@ -139,7 +147,11 @@ class Span(BasePlotModel):
     edge: Edge = Field(default_factory=Edge, description="Properties of the span edge.")
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import (
+            EdgePropertyEdit,
+            FacePropertyEdit,
+            get_magicgui_widget_class,
+        )
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
@@ -148,7 +160,7 @@ class Span(BasePlotModel):
             "orient": {
                 "choices": ["vertical", "horizontal"],
                 "value": self.orient,
-                "widget_type": ToggleButtons,
+                "widget_type": get_magicgui_widget_class("ToggleButtons"),
             },
             "face": {"widget_type": FacePropertyEdit, "value": self.face.model_dump()},
             "edge": {"widget_type": EdgePropertyEdit, "value": self.edge.model_dump()},
@@ -171,14 +183,18 @@ class Histogram(BasePlotModel):
     )
 
     def plot_option_dict(self) -> dict[str, Any]:
-        from himena.magicgui import EdgePropertyEdit, FacePropertyEdit, ToggleButtons
+        from himena.magicgui import (
+            EdgePropertyEdit,
+            FacePropertyEdit,
+            get_magicgui_widget_class,
+        )
 
         return {
             "name": {"widget_type": "LineEdit", "value": self.name},
             "orient": {
                 "choices": ["vertical", "horizontal"],
                 "value": self.orient,
-                "widget_type": ToggleButtons,
+                "widget_type": get_magicgui_widget_class("ToggleButtons"),
             },
             "face": {"widget_type": FacePropertyEdit, "value": self.face.model_dump()},
             "edge": {"widget_type": EdgePropertyEdit, "value": self.edge.model_dump()},

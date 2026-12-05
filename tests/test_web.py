@@ -291,11 +291,14 @@ def test_plugins_for_backend():
         "my_plugin.qt.widgets",
     ]
     assert _plugins_for_backend(plugins, "qt") == plugins
-    # widget_impl plugins select the implementation (if any) when installed
+    # widget_impl plugins select the implementation (if any) when installed, and the
+    # built-in tools work in both backends. Only the plugins in a "qt" package are
+    # skipped.
     expected = [
         "himena_builtins.widget_impl.text",
         "himena_builtins.widget_impl.image",
         "himena_builtins.tools.text",
+        "himena_builtins.tools.image",
         "himena_builtins.tools.plot",
     ]
     assert _plugins_for_backend(plugins, "web") == expected
@@ -747,6 +750,28 @@ def test_plot_commands(tmp_path, backend):
             assert out.title == "Plot of t"
         finally:
             ui.close()
+
+
+def test_edit_plot_with_toggle_buttons(web_ui):
+    import asyncio
+
+    from himena.standards import plotting as hplt
+    from himena.web._parametric import WebParametricWidget
+    from himena.web.magicgui import ToggleButtons
+
+    fig = hplt.figure()
+    fig.axes.bar([0, 1, 2], [3, 1, 2], name="b")
+    fig.axes.hist([0, 1, 1, 2, 2, 2], name="h")
+    win = web_ui.add_object(fig, type=StandardType.PLOT, title="fig")
+    web_ui.exec_action("builtins:plot:edit", window_context=win)
+    param_win = web_ui.tabs.current()[-1]
+    assert isinstance(param_win.widget, WebParametricWidget)
+    # the "orient" options of the bar and the histogram
+    elements = [param_win.widget._central_widget[f"element_{i}"] for i in range(2)]
+    for element in elements:
+        assert any(isinstance(w, ToggleButtons) for w in element._list)
+    asyncio.run(param_win.widget._emit_run())
+    assert not param_win.is_alive
 
 
 # ------------------------------------------------------------------------------
