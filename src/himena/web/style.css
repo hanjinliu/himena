@@ -2007,3 +2007,96 @@ body.himena-model-dragging * {
 .body--dark .himena-log-view .himena-log-error {
   color: #ef5350;
 }
+
+/* ------------------------------------------------------------------------ JSON editor */
+
+.himena-json-edit {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  /* colors of svelte-jsoneditor from the himena theme */
+  --jse-theme-color: var(--himena-base-color);
+  --jse-theme-color-highlight: var(--himena-highlight-strong);
+  --jse-background-color: var(--himena-background-strong);
+  --jse-text-color: var(--himena-foreground);
+  --jse-text-readonly: var(--himena-foreground-dim);
+  --jse-main-border: 1px solid var(--himena-background-dim);
+  --jse-panel-background: var(--himena-background);
+  --jse-panel-color: var(--himena-foreground);
+  --jse-panel-border: 1px solid var(--himena-background-dim);
+  --jse-panel-button-background-highlight: var(--himena-highlight-dim);
+  --jse-navigation-bar-background: var(--himena-background);
+  --jse-navigation-bar-background-highlight: var(--himena-highlight-dim);
+  --jse-navigation-bar-dropdown-color: var(--himena-foreground);
+  --jse-hover-background-color: var(--himena-background-dim);
+  --jse-selection-background-color: var(--himena-highlight);
+  --jse-selection-background-inactive-color: var(--himena-highlight-dim);
+  --jse-key-color: var(--himena-foreground);
+  --jse-delimiter-color: var(--himena-foreground-dim);
+  --jse-input-background: var(--himena-background-strong);
+  --jse-input-border: 1px solid var(--himena-foreground-dim);
+  --jse-modal-background: var(--himena-background);
+  --jse-collapsed-items-background-color: var(--himena-background);
+  --jse-table-header-background: var(--himena-background-dim);
+  --jse-table-header-background-highlight: var(--himena-highlight-dim);
+  --jse-font-size: 13px;
+  --jse-font-size-mono: 13px;
+  --jse-font-size-main-menu: 13px;
+  --jse-menu-button-size: 26px;
+  --jse-padding: 6px;
+}
+
+.himena-json-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.himena-json-editor .jse-main {
+  height: 100%;
+  min-height: 0;
+}
+
+.body--dark .himena-json-edit {
+  /* tells the editor to use the dark theme of CodeMirror in the text mode */
+  --jse-theme: dark;
+  --jse-text-color-inverse: #4d4d4d;
+  --jse-key-color: #9cdcfe;
+  --jse-value-color-number: #b5cea8;
+  --jse-value-color-boolean: #569cd6;
+  --jse-value-color-null: #569cd6;
+  --jse-value-color-string: #ce9178;
+  --jse-value-color-url: #ce9178;
+  --jse-edit-outline: 2px solid var(--himena-foreground);
+  --jse-active-line-background-color: rgba(255, 255, 255, 0.06);
+  --jse-context-menu-background: #4b4b4b;
+  --jse-context-menu-background-highlight: #595959;
+  --jse-context-menu-separator-color: #595959;
+  --jse-context-menu-color: var(--himena-foreground);
+  --jse-context-menu-pointer-background: #737373;
+  --jse-context-menu-pointer-background-highlight: #818181;
+  --jse-tooltip-background: #4b4b4b;
+  --jse-tooltip-border: 1px solid #737373;
+  --jse-tooltip-action-button-background: #737373;
+  --jse-tag-background: #444444;
+  --jse-tag-color: #bdbdbd;
+  --jse-collapsed-items-link-color: #b2b2b2;
+  --jse-collapsed-items-selected-background-color: #565656;
+  --jse-table-row-odd-background: rgba(255, 255, 255, 0.1);
+  --jse-search-match-color: #724c27;
+  --jse-search-match-outline: 1px solid #966535;
+  --jse-search-match-active-color: #9f6c39;
+  --jse-search-match-active-outline: 1px solid #bb7f43;
+  --jse-button-background: #808080;
+  --jse-button-background-highlight: #7a7a7a;
+  --jse-button-color: #e0e0e0;
+  --jse-button-secondary-background: #494949;
+  --jse-button-secondary-background-highlight: #5d5d5d;
+  --jse-a-color: #55abff;
+  --jse-a-color-highlight: #4387c9;
+  --jse-svelte-select-background: #3d3d3d;
+  --jse-svelte-select-border: 1px solid #4f4f4f;
+  --jse-color-picker-background: #656565;
+}

@@ -1320,6 +1320,73 @@ def test_markdown_edit(web_ui):
     assert not win.is_modified
 
 
+def test_json_edit(web_ui):
+    import json
+
+    from himena_builtins.web.widgets import WebJsonEdit
+
+    text = '{\n    "a": 1,\n    "b": [1, 2]\n}\n'
+    win = web_ui.add_object(text, type=StandardType.JSON, title="a.json")
+    widget = win.widget
+    assert isinstance(widget, WebJsonEdit)
+    editor = widget._editor
+    # the text is not reformatted by just opening it
+    assert editor.properties["content"] == {"text": text}
+    assert editor.properties["indentation"] == 4
+    model = win.to_model()
+    assert model.value == text
+    assert model.type == StandardType.JSON
+    assert model.extension_default == ".json"
+    assert model.metadata.language == "JSON"
+    assert model.metadata.spaces == 4
+    assert not win.is_modified
+
+    # emulate editing in the tree mode (the editor sends the parsed JSON)
+    _emit(editor, "content_change", {"content": {"json": {"a": 2, "b": [1]}}})
+    assert win.is_modified
+    assert win.to_model().value == '{\n    "a": 2,\n    "b": [\n        1\n    ]\n}\n'
+    widget.set_modified(False)
+    assert not win.is_modified
+    # emulate editing in the text mode
+    _emit(editor, "content_change", {"content": {"text": '{"a": 3}'}})
+    assert win.to_model().value == '{"a": 3}'
+    assert win.is_modified
+
+    # the content sent to the browser is kept up to date
+    widget.set_editable(False)
+    assert not widget.is_editable()
+    assert editor.properties == {
+        "content": {"text": '{"a": 3}'},
+        "indentation": 4,
+        "readOnly": True,
+    }
+    widget.set_editable(True)
+    assert widget.is_editable()
+
+    # invalid JSON can be opened as is (the editor offers to repair it)
+    win = web_ui.add_object('{"a": 1,', type=StandardType.JSON)
+    assert win.to_model().value == '{"a": 1,'
+
+    # minified JSON stays minified
+    win = web_ui.add_object('{"a": [1, 2]}', type=StandardType.JSON)
+    _emit(win.widget._editor, "content_change", {"content": {"json": {"a": [1]}}})
+    assert win.to_model().value == '{"a": [1]}'
+
+    # other values are converted to JSON text
+    win = web_ui.add_object({"x": [1, None]}, type=StandardType.JSON)
+    assert json.loads(win.to_model().value) == {"x": [1, None]}
+
+
+def test_guess_json_indent():
+    from himena_builtins.web.widgets.json_edit import _guess_indent
+
+    assert _guess_indent('{\n  "a": 1\n}') == 2
+    assert _guess_indent('{\n\t"a": 1\n}') == "\t"
+    assert _guess_indent('{"a": 1}') is None
+    assert _guess_indent("[\n1\n]") is None
+    assert _guess_indent("") == 2
+
+
 def test_dict_view(web_ui):
     from himena_builtins.web.widgets import WebDictView
 
