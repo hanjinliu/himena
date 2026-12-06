@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-import sys
 from typing import TYPE_CHECKING, Callable
 from weakref import WeakKeyDictionary
 from app_model.types import Action
@@ -18,6 +17,7 @@ if TYPE_CHECKING:
     from himena._app_model import HimenaApplication
 
     _PathInput = Path | list[Path]
+    _GuiThreadCaller = Callable[[Callable[[], None]], None]
 
 _LOGGER = getLogger(__name__)
 
@@ -80,8 +80,13 @@ class RecentFileManager:
         dir_name: str = "recent",
         group: str = ActionGroup.RECENT_FILE,
         n_history: int = 60,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
     ):
         self._app = app
+        # Files may be read in worker threads, while the menus are built from the
+        # registries in the GUI thread, so the menus are updated in the GUI thread of
+        # the main window that owns this manager.
+        self._call_in_gui_thread = call_in_gui_thread
         self._menu_id = menu_id
         self._dir_name = dir_name
         self._group = group
@@ -114,8 +119,12 @@ class RecentFileManager:
         return get_global_config().num_recent_files_to_show
 
     @classmethod
-    def default(cls, app: HimenaApplication) -> RecentFileManager:
-        return cls(app)
+    def default(
+        cls,
+        app: HimenaApplication,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
+    ) -> RecentFileManager:
+        return cls(app, call_in_gui_thread=call_in_gui_thread)
 
     def _list_args_for_recent(self) -> list[tuple[_PathInput, str | None]]:
         """List the recent files (older first)."""
@@ -176,19 +185,10 @@ class RecentFileManager:
             all_info = all_info[-self._n_history :]
         _path.write_text(json.dumps(all_info, indent=2))
 
-        from himena._utils import qt_application_exists
-
-        if qt_application_exists():
-            # TODO: Don't use Qt!
-            from superqt.utils import ensure_main_thread
-
-            ensure_main_thread(self.update_menu)()
-        elif (web_server := sys.modules.get("himena.web._server")) is not None:
-            # files may be read in a worker thread, while the web backend reads the
-            # registries to build the menus in its GUI thread
-            web_server.call_in_gui_thread(self.update_menu)
-        else:
+        if self._call_in_gui_thread is None:
             self.update_menu()
+        else:
+            self._call_in_gui_thread(self.update_menu)
 
     def action_for_file(
         self,
@@ -243,12 +243,17 @@ class RecentSessionManager(RecentFileManager):
     )
 
     @classmethod
-    def default(cls, app: HimenaApplication) -> RecentSessionManager:
+    def default(
+        cls,
+        app: HimenaApplication,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
+    ) -> RecentSessionManager:
         return cls(
             app,
             dir_name="recent_sessions",
             group=ActionGroup.RECENT_SESSION,
             n_history=20,
+            call_in_gui_thread=call_in_gui_thread,
         )
 
     def num_recent_in_menu(self) -> int:

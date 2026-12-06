@@ -390,6 +390,10 @@ class MockBackend(BackendMainWindow):
         thread."""
         return cb
 
+    def _call_in_gui_thread(self, func: Callable[..., Any], *args) -> None:
+        """Call `func(*args)` in the GUI thread (immediately if already in it)."""
+        func(*args)
+
     def _set_parametric_widget_busy(self, wrapper: ParametricWindow, busy: bool):
         """Set the parametric widget busy status (disable call button etc)."""
 
