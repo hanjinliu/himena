@@ -5,10 +5,13 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from app_model.expressions import Expr
 from app_model.types import MenuItem, SubmenuItem, ToggleRule
+
+from himena.consts import ActionGroup, MenuId
 
 if TYPE_CHECKING:
     from app_model.types import KeyBinding
@@ -174,6 +177,61 @@ class MenuTree:
                 out.append(self._separator())
         return out
 
+    def build_startup(self) -> dict[str, Any]:
+        """Build the sections of the startup page (shown when no tab is opened).
+
+        Same as the startup tab of the Qt backend, "start" are the commands in the
+        startup menu, and "files" and "sessions" are the recent files and sessions in
+        the "Open Recent" menu. The other commands in the "Open Recent" menu (such as
+        "Open Recent ...") are in "recent_others".
+        """
+        self._entries.clear()
+        start = [
+            self._command_item(item) for item in self._iter_menu_items(MenuId.STARTUP)
+        ]
+        files: list[dict[str, Any]] = []
+        sessions: list[dict[str, Any]] = []
+        others: list[dict[str, Any]] = []
+        for item in self._iter_menu_items(MenuId.FILE_RECENT):
+            if item.group == ActionGroup.RECENT_FILE:
+                files.append(self._recent_item(item))
+            elif item.group == ActionGroup.RECENT_SESSION:
+                sessions.append(self._recent_item(item))
+            else:
+                others.append(self._command_item(item))
+        return {
+            "start": start,
+            "files": files,
+            "sessions": sessions,
+            "recent_others": others,
+        }
+
+    def _iter_menu_items(self, menu_id: str) -> Iterable[MenuItem]:
+        for group in self._app.menus.iter_menu_groups(menu_id):
+            for item in group:
+                if isinstance(item, MenuItem):
+                    yield item
+
+    def _command_item(self, item: MenuItem) -> dict[str, Any]:
+        cmd = item.command
+        key = self._add_entry(cmd.id, item.when, cmd.enablement, None)
+        return {
+            "k": key,
+            "title": cmd.title,
+            "tooltip": cmd.tooltip or "",
+            "shortcut": self._shortcuts.get(cmd.id),
+        }
+
+    def _recent_item(self, item: MenuItem) -> dict[str, Any]:
+        cmd = item.command
+        key = self._add_entry(cmd.id, item.when, cmd.enablement, None)
+        try:
+            file = getattr(self._app.commands[cmd.id].callback, "file", None)
+        except KeyError:
+            file = None
+        name, folder, tooltip = _describe_recent_file(file, cmd.title)
+        return {"k": key, "name": name, "dir": folder, "tooltip": tooltip}
+
     def evaluate(self, ctx: Mapping[str, object]) -> dict[str, list[int]]:
         """Evaluate the states of all the entries in the context."""
         disabled: list[int] = []
@@ -263,6 +321,26 @@ def _tidy_separators(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     while out and out[-1].get("t") == "s":
         out.pop()
     return out
+
+
+def _describe_recent_file(file: Any, title: str) -> tuple[str, str, str]:
+    """Return (name, directory, tooltip) of a recent file shown in the startup page.
+
+    `file` is the path (or the list of paths) the command opens, or None if unknown,
+    in which case the command title is shown as is.
+    """
+    from himena._open_recent import _title_for_file
+
+    if isinstance(file, Path):
+        name = file.name or file.as_posix()
+        return name, _title_for_file(file.parent), file.as_posix()
+    if isinstance(file, list) and file and all(isinstance(f, Path) for f in file):
+        name = file[0].name
+        if len(file) > 1:
+            name += f" (+{len(file) - 1} more)"
+        tooltip = "\n".join(f.as_posix() for f in file)
+        return name, _title_for_file(file[0].parent), tooltip
+    return title, "", title
 
 
 def _safe_eval(expr: Expr, ctx: Mapping[str, object]) -> bool:

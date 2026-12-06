@@ -357,6 +357,147 @@ body {
   background-color: var(--himena-background-dim);
 }
 
+/* ---------------- startup page (shown when no tab is opened) ---------------- */
+
+.himena-startup {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background-color: var(--himena-background-dim);
+}
+
+.himena-startup-inner {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: max(24px, 8vh) 32px 32px 32px;
+}
+
+.himena-startup-header {
+  margin: 0 8px 28px 8px;
+}
+
+.himena-startup-title {
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.himena-startup-subtitle {
+  color: var(--himena-foreground-dim);
+  font-size: 13px;
+}
+
+.himena-startup-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 24px 48px;
+  align-items: start;
+}
+
+.himena-startup-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.himena-startup-heading {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 8px 6px 8px;
+}
+
+.himena-startup-heading.himena-startup-subsection {
+  margin-top: 20px;
+}
+
+.himena-startup-item {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--himena-foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.himena-startup-item:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-startup-item:focus-visible {
+  outline: 2px solid var(--himena-highlight-strong);
+  outline-offset: -2px;
+}
+
+.himena-startup-item:disabled {
+  cursor: default;
+  opacity: 0.5;
+  background: none;
+}
+
+.himena-startup-name {
+  flex: none;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.himena-startup-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--himena-foreground-dim);
+  font-size: 12px;
+}
+
+.himena-startup-more {
+  color: var(--himena-foreground-dim);
+  font-size: 12px;
+}
+
+.himena-startup-keys {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.himena-startup-chord {
+  display: flex;
+  gap: 2px;
+}
+
+.himena-startup-keys kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--himena-foreground-dim);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background-color: var(--himena-background-strong);
+  color: var(--himena-foreground-dim);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.himena-startup-empty {
+  padding: 3px 8px;
+  color: var(--himena-foreground-dim);
+  font-style: italic;
+}
+
 .himena-empty-hint {
   position: absolute;
   inset: 0;

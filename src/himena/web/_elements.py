@@ -64,6 +64,30 @@ class ToolBar(Element, component="components/toolbar.js"):
         self.on("command", lambda e: callback(int(e.args)))
 
 
+class StartupPage(Element, component="components/startup.js"):
+    """The page shown when no tab is opened (the ".welcome" tab of the Qt backend).
+
+    The sections are built by `MenuTree.build_startup`, and the "command" event is
+    emitted with the key of the clicked item.
+    """
+
+    def __init__(self, title: str = "", subtitle: str = "") -> None:
+        super().__init__()
+        self._props["title"] = title
+        self._props["subtitle"] = subtitle
+        self._props["sections"] = {}
+        self._props["state"] = {}
+
+    def set_sections(self, sections: dict[str, list[dict]]) -> None:
+        _set_prop(self, "sections", sections)
+
+    def set_state(self, state: dict[str, list[int]]) -> None:
+        _set_prop(self, "state", state)
+
+    def on_command(self, callback: Callable[[int], Any]) -> None:
+        self.on("command", lambda e: callback(int(e.args)))
+
+
 class TabBar(Element, component="components/tabbar.js", dependencies=[_DRAG_LIB]):
     """Tab bar of the main window."""
 
