@@ -38,7 +38,9 @@ class PluginListEditor(ui.element):
                 "</b>.<br>Click <b>Apply</b> to save changes (applied after restart)."
             )
             self._filter = ui.input(placeholder="Filter plugins by name ...")
-            self._filter.props("dense outlined clearable").classes("w-full")
+            self._filter.props("dense outlined clearable").classes(
+                "w-full himena-compact-field"
+            )
             with ui.element("div").classes("himena-settings-scroll"):
                 self._tree = ui.tree(
                     nodes, tick_strategy="leaf", on_tick=self._on_changed

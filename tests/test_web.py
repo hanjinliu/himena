@@ -1741,6 +1741,92 @@ def test_settings_dialog(web_ui):
     assert len(list(web_ui.iter_windows())) == 1
 
 
+def test_output_widget(web_ui):
+    import logging
+
+    from himena_builtins._output import OutputConfig
+    from himena_builtins.web.output._widget import OutputInterface, WebLogView
+
+    root = logging.getLogger()
+    orig_stdout = sys.stdout
+    orig_handlers = root.handlers.copy()
+    orig_level = root.level
+    try:
+        web_ui.exec_action("builtins:output")
+        dock = web_ui.dock_widgets[0]
+        interf = dock.widget
+        assert isinstance(interf, OutputInterface)
+        widget = interf._widget
+        assert sys.stdout is interf._stdout_stream
+        assert root.handlers == [interf]
+
+        # stdout (lines are not split by `print` calls)
+        print("Hello")
+        print("a", end="")
+        print("b")
+        print()
+        assert widget._stdout.lines() == ["Hello", "ab", ""]
+
+        # logging (one entry for one record)
+        interf.update_configs(OutputConfig(format="%(levelname)s\n%(message)s"))
+        logging.getLogger("test").warning("Hello")
+        logging.getLogger("test").info("World")
+        assert widget._logger.lines() == ["WARNING\nHello", "INFO\nWorld"]
+        first = widget._logger.default_slot.children[0]
+        assert "himena-log-warning" in first.classes
+
+        # log level
+        widget._log_level.set_value("ERROR")
+        assert root.level == logging.ERROR
+        logging.getLogger("test").warning("not shown")
+        assert len(widget._logger.lines()) == 2
+        widget._log_level.set_value("INFO")
+
+        # log filter (logger name)
+        widget._log_filter.set_value("himena")
+        logging.getLogger("test").warning("not shown")
+        logging.getLogger("himena.xyz").warning("shown")
+        assert widget._logger.lines()[2:] == ["WARNING\nshown"]
+        widget._log_filter.set_value("")
+        assert not interf.filters
+
+        # output during the update of the widget is not sent to the widget
+        interf._updating.value = True
+        print("not shown")
+        logging.getLogger("test").warning("not shown")
+        interf._updating.value = False
+        assert widget._stdout.lines() == ["Hello", "ab", ""]
+        assert len(widget._logger.lines()) == 3
+
+        # logging.config.dictConfig closes all the existing handlers
+        interf.close()
+        assert sys.stdout is interf._stdout_stream
+        assert interf in root.handlers
+
+        # stdout and the handlers are restored when the widget is deleted
+        del web_ui.dock_widgets[0]
+        assert sys.stdout is orig_stdout
+        assert root.handlers == orig_handlers
+    finally:
+        sys.stdout = orig_stdout
+        for handler in list(root.handlers):
+            root.removeHandler(handler)
+        for handler in orig_handlers:
+            root.addHandler(handler)
+        root.setLevel(orig_level)
+
+    # max lines
+    with web_ui._backend_main_window._in_staging():
+        view = WebLogView(max_lines=3)
+    view.write("a\nb\nc\nd")
+    assert view.lines() == ["b", "c", "d"]
+    view.write("\ne\n")  # "d" was not finished by a newline
+    view.add_entry("f\ng")
+    assert view.lines() == ["d", "e", "f\ng"]
+    view.clear()
+    assert view.lines() == []
+
+
 def test_js_key_to_keybinding():
     from app_model.types import KeyBinding
 

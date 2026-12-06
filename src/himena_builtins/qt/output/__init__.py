@@ -1,28 +1,14 @@
 """Builtin standard output plugin."""
 
 from typing import TYPE_CHECKING
-from dataclasses import dataclass
-from himena.plugins import register_dock_widget_action, config_field
+from himena.plugins import register_dock_widget_action
 from himena.consts import MenuId
+from himena_builtins._output import OutputConfig
 
 if TYPE_CHECKING:
     from himena.widgets import MainWindow
 
-
-@dataclass
-class OutputConfig:
-    """Configuration for the output widget."""
-
-    format: str = config_field(
-        default="[%(asctime)s %(name)s %(levelname)s]\n%(message)s",
-        tooltip="The logger format",
-        label="Log Format",
-    )
-    date_format: str = config_field(
-        default="%Y-%m-%d %H:%M:%S",
-        tooltip="The logger date format",
-        label="Log Date Format",
-    )
+__all__ = ["OutputConfig"]
 
 
 @register_dock_widget_action(
