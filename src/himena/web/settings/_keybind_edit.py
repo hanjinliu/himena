@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app_model.types import KeyBinding, KeyCode, SimpleKeyBinding
+from app_model.types import KeyBinding
 from nicegui import ui
 from nicegui.events import GenericEventArguments
 
@@ -11,6 +11,7 @@ from himena.plugins.install import (
     restore_default_keybindings,
     update_keybinding,
 )
+from himena.web._menus import js_to_simple_keybinding
 from himena.web.settings._shared import MessageLabel, footer
 
 if TYPE_CHECKING:
@@ -26,28 +27,23 @@ _COLUMNS = [
 ]
 
 # Keys pressed in the recorder are sent to the server instead of typed. Tab and Escape
-# keep their usual behavior (moving the focus and closing the dialog).
+# keep their usual behavior (moving the focus and closing the dialog). Auto-repeated
+# keys are ignored. `time` (in milliseconds) is used to record chords.
 _JS_RECORD_KEY = (
     "(e) => { if (e.isComposing || e.keyCode === 229) return; "
     "if (['Tab', 'Escape'].includes(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) "
-    "return; e.preventDefault(); e.stopPropagation(); "
+    "return; e.preventDefault(); e.stopPropagation(); if (e.repeat) return; "
     "emit({code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, "
-    "meta: e.metaKey}); }"
+    "meta: e.metaKey, time: e.timeStamp}); }"
 )
 _MODIFIER_CODES = {
     f"{key}{side}"
     for key in ("Control", "Shift", "Alt", "Meta", "OS")
     for side in ("", "Left", "Right")
 }
-# KeyboardEvent.code -> app-model KeyCode name (if different)
-_JS_TO_KEY_NAME = {
-    "ArrowUp": "UpArrow",
-    "ArrowDown": "DownArrow",
-    "ArrowLeft": "LeftArrow",
-    "ArrowRight": "RightArrow",
-    "Pause": "PauseBreak",
-    "NumpadEnter": "Enter",
-}
+# A key pressed within this interval (in milliseconds) after the previous key is
+# recorded as the second part of a chord, as `QKeySequenceEdit` of the Qt backend.
+CHORD_INTERVAL_MS = 1000.0
 
 
 class KeybindEdit(ui.element):
@@ -62,6 +58,8 @@ class KeybindEdit(ui.element):
         self._main = main
         self._app = main.model_app
         self._pending: str | None = None
+        # time of the last key pressed in the recorder (None if a chord cannot follow)
+        self._last_key_time: float | None = None
         with self:
             self._search = ui.input(placeholder="Type to search keybindings ...")
             self._search.props("dense outlined clearable").classes(
@@ -90,7 +88,9 @@ class KeybindEdit(ui.element):
                     "himena-keybind-recorder himena-compact-field"
                 )
                 self._recorder.tooltip(
-                    "Click here and press the new keybinding. Backspace to clear."
+                    "Click here and press the new keybinding. For a chord such as "
+                    '"Ctrl+K Ctrl+O", press the second keys within a second. '
+                    "Backspace to clear."
                 )
                 self._set_btn = ui.button("Set", on_click=self.apply_pending)
                 self._set_btn.props("no-caps dense unelevated")
@@ -176,6 +176,7 @@ class KeybindEdit(ui.element):
 
     def _update_editor(self) -> None:
         self._pending = None
+        self._last_key_time = None
         self._msg.clear_message()
         if (command_id := self.selected_command_id()) is None:
             self._command_label.set_text("Select a command to edit its keybinding.")
@@ -193,20 +194,43 @@ class KeybindEdit(ui.element):
         args = e.args if isinstance(e.args, dict) else {}
         code = str(args.get("code") or "")
         mods = {k: bool(args.get(k)) for k in ("ctrl", "shift", "alt", "meta")}
+        time = args.get("time")
+        time = float(time) if isinstance(time, (int, float)) else None
+        # the keys continue a chord if pressed soon after the first part
+        chord_head = self._pending if self._continues_chord(time) else None
         if not code or code in _MODIFIER_CODES:
             # only modifiers are pressed so far
             names = [n.capitalize() for n, on in mods.items() if on]
-            self._recorder.set_value("+".join(names) + ("+" if names else ""))
+            text = "+".join(names) + ("+" if names else "")
+            if chord_head is not None:
+                text = f"{chord_head} {text}"
+                self._last_key_time = time  # keep waiting for the second part
+            self._recorder.set_value(text)
             return
         if code in ("Backspace", "Delete") and not any(mods.values()):
             self._pending = ""
+            self._last_key_time = None
             self._recorder.set_value("")
             self._msg.show("Click 'Set' to remove the keybinding.")
             return
         if (text := js_key_to_keybinding(code, **mods)) is None:
             self._msg.show(f"Key {code!r} is not supported.", 3.0)
             return
-        self.record(text)
+        if chord_head is not None:
+            # chords of app-model have at most two parts
+            self.record(f"{chord_head} {text}")
+            self._last_key_time = None
+        else:
+            self.record(text)
+            self._last_key_time = time
+
+    def _continues_chord(self, time: float | None) -> bool:
+        """True if a key pressed at `time` is the second part of a chord."""
+        if not self._pending or " " in self._pending:
+            return False
+        if time is None or self._last_key_time is None:
+            return False
+        return 0 <= time - self._last_key_time <= CHORD_INTERVAL_MS
 
     def _check_conflicts(self) -> None:
         command_id = self.selected_command_id()
@@ -228,12 +252,9 @@ def js_key_to_keybinding(
     meta: bool = False,
 ) -> str | None:
     """Convert a key of KeyboardEvent.code to the text of an app-model keybinding."""
-    name = _JS_TO_KEY_NAME.get(code, code)
-    try:
-        key = KeyCode[name]
-    except KeyError:
+    part = js_to_simple_keybinding(code, ctrl=ctrl, shift=shift, alt=alt, meta=meta)
+    if part is None:
         return None
-    part = SimpleKeyBinding(ctrl=ctrl, shift=shift, alt=alt, meta=meta, key=key)
     return KeyBinding(parts=[part]).to_text()
 
 

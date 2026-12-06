@@ -14,6 +14,24 @@ function normalizeCode(code) {
   return _CODE_ALIASES[code] || code;
 }
 
+// "Ctrl+Shift+Alt+Meta+<KeyboardEvent.code>" of a key event (null for modifiers only)
+function keyString(e) {
+  const code = normalizeCode(e.code);
+  if (!code) return null;
+  const parts = [];
+  if (e.ctrlKey) parts.push("Ctrl");
+  if (e.shiftKey) parts.push("Shift");
+  if (e.altKey) parts.push("Alt");
+  if (e.metaKey) parts.push("Meta");
+  parts.push(code);
+  return parts.join("+");
+}
+
+function consume(e) {
+  e.preventDefault();
+  e.stopPropagation();
+}
+
 function isEditable(target) {
   if (!target) return false;
   // an input that only receives the keys of a widget (e.g. a table not editing a cell)
@@ -29,7 +47,10 @@ export default {
     state: Object,
     keymap: Array,
   },
-  emits: ["command", "shortcut"],
+  // "shortcut": the keys of a keymap entry, such as "Ctrl+KeyO" or "Ctrl+KeyK Ctrl+KeyO"
+  // "chord": {keys, state} where state is "pending" (waiting for the next key),
+  //          "unmatched" (the keys are not in the keymap) or "cancelled"
+  emits: ["command", "shortcut", "chord"],
   data() {
     // key of the open top-level menu
     return { openMenu: null };
@@ -65,14 +86,34 @@ export default {
     keymapSet() {
       return new Set(this.keymap || []);
     },
+    // keys that start a chord, e.g. "Ctrl+KeyK" of "Ctrl+KeyK Ctrl+KeyO"
+    chordPrefixes() {
+      const out = new Set();
+      for (const keys of this.keymap || []) {
+        const parts = keys.split(" ");
+        for (let i = 1; i < parts.length; i++) out.add(parts.slice(0, i).join(" "));
+      }
+      return out;
+    },
   },
   mounted() {
+    // keys of the chord waiting for the next key (null if not in a chord)
+    this._chord = null;
     this._onKeyDown = (e) => this.handleKey(e);
+    this._onChordKeyDown = (e) => this.handleChordKey(e);
+    this._cancelChord = () => this.cancelChord();
     // Bubbling phase: focused widgets (e.g. code editors) handle the keys first.
     document.addEventListener("keydown", this._onKeyDown);
+    // Capture phase: the rest of a chord is not given to the focused widget.
+    document.addEventListener("keydown", this._onChordKeyDown, true);
+    document.addEventListener("pointerdown", this._cancelChord, true);
+    window.addEventListener("blur", this._cancelChord);
   },
   unmounted() {
     document.removeEventListener("keydown", this._onKeyDown);
+    document.removeEventListener("keydown", this._onChordKeyDown, true);
+    document.removeEventListener("pointerdown", this._cancelChord, true);
+    window.removeEventListener("blur", this._cancelChord);
   },
   methods: {
     onCommand(k) {
@@ -86,24 +127,52 @@ export default {
       if (visible) this.openMenu = k;
       else if (this.openMenu === k) this.openMenu = null;
     },
+    // The first key of a shortcut (and the only one if not a chord).
     handleKey(e) {
-      if (e.defaultPrevented || e.repeat) return;
+      if (this._chord !== null || e.defaultPrevented || e.repeat) return;
       const code = normalizeCode(e.code);
       if (!code) return;
       const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
       if (!hasModifier && (isEditable(e.target) || !/^F\d+$/.test(code))) return;
-      const parts = [];
-      if (e.ctrlKey) parts.push("Ctrl");
-      if (e.shiftKey) parts.push("Shift");
-      if (e.altKey) parts.push("Alt");
-      if (e.metaKey) parts.push("Meta");
-      parts.push(code);
-      const key = parts.join("+");
+      const key = keyString(e);
+      // As in Qt, a keybinding wins over the chords starting with the same key.
       if (this.keymapSet.has(key)) {
-        e.preventDefault();
-        e.stopPropagation();
+        consume(e);
         this.$emit("shortcut", key);
+      } else if (this.chordPrefixes.has(key)) {
+        consume(e);
+        this.setChord(key);
       }
+    },
+    // The next key of a chord. Any key (except modifiers) is consumed, and finishes
+    // the chord unless it continues a longer one.
+    handleChordKey(e) {
+      if (this._chord === null) return;
+      const key = keyString(e);
+      if (!key) return;
+      consume(e);
+      if (e.repeat) return;  // the first key is held down
+      if (key === "Escape") return this.cancelChord();
+      const keys = this._chord + " " + key;
+      if (this.keymapSet.has(keys)) {
+        this._chord = null;
+        this.$emit("shortcut", keys);
+      } else if (this.chordPrefixes.has(keys)) {
+        this.setChord(keys);
+      } else {
+        this._chord = null;
+        this.$emit("chord", { keys, state: "unmatched" });
+      }
+    },
+    setChord(keys) {
+      this._chord = keys;
+      this.$emit("chord", { keys, state: "pending" });
+    },
+    cancelChord() {
+      if (this._chord === null) return;
+      const keys = this._chord;
+      this._chord = null;
+      this.$emit("chord", { keys, state: "cancelled" });
     },
   },
 };

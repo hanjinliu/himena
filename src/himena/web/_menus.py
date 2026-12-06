@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from app_model.expressions import Expr
-from app_model.types import MenuItem, SubmenuItem, ToggleRule
+from app_model.types import KeyCode, MenuItem, SimpleKeyBinding, SubmenuItem, ToggleRule
 
 from himena.consts import ActionGroup, MenuId
 
@@ -22,6 +22,7 @@ _LOGGER = logging.getLogger(__name__)
 # Supertype menus are put in submenus if the model menu would have more items than this.
 _MAX_INLINE_MODEL_MENU_ITEMS = 16
 
+# app-model KeyCode name -> KeyboardEvent.code (if different)
 _KEY_NAME_TO_JS = {
     "UpArrow": "ArrowUp",
     "DownArrow": "ArrowDown",
@@ -29,6 +30,12 @@ _KEY_NAME_TO_JS = {
     "RightArrow": "ArrowRight",
     "PauseBreak": "Pause",
 }
+# KeyboardEvent.code -> app-model KeyCode name (if different)
+_JS_TO_KEY_NAME = {
+    **{js: name for name, js in _KEY_NAME_TO_JS.items()},
+    "NumpadEnter": "Enter",
+}
+_MODIFIERS = {"ctrl", "shift", "alt", "meta"}
 
 
 @dataclass
@@ -361,28 +368,63 @@ def _shortcut_map(app: HimenaApplication) -> dict[str, str]:
 
 
 def keybinding_to_js(kb: KeyBinding) -> str | None:
-    """Convert a keybinding to the string that the frontend builds from a key event.
+    """Convert a keybinding to the string that the frontend builds from key events.
 
-    The format is "Ctrl+Shift+Alt+Meta+<KeyboardEvent.code>", for example "Ctrl+KeyS".
-    Multi-part keybindings (chords) are not supported.
+    The format of each part is "Ctrl+Shift+Alt+Meta+<KeyboardEvent.code>", for example
+    "Ctrl+KeyS". The parts of a chord are joined by a space, for example
+    "Ctrl+KeyK Ctrl+KeyO". None is returned if any part has no key.
     """
-    if len(kb.parts) != 1:
+    out: list[str] = []
+    for part in kb.parts:
+        if part.key is None or part.key == KeyCode.UNKNOWN:
+            return None
+        name = part.key.name
+        mods = [
+            mod
+            for mod, on in [
+                ("Ctrl", part.ctrl),
+                ("Shift", part.shift),
+                ("Alt", part.alt),
+                ("Meta", part.meta),
+            ]
+            if on
+        ]
+        out.append("+".join([*mods, _KEY_NAME_TO_JS.get(name, name)]))
+    return " ".join(out) or None
+
+
+def js_to_simple_keybinding(
+    code: str,
+    ctrl: bool = False,
+    shift: bool = False,
+    alt: bool = False,
+    meta: bool = False,
+) -> SimpleKeyBinding | None:
+    """Convert a key of KeyboardEvent.code to an app-model keybinding (one part)."""
+    try:
+        key = KeyCode[_JS_TO_KEY_NAME.get(code, code)]
+    except KeyError:
         return None
-    part = kb.parts[0]
-    if part.key is None:
-        return None
-    name = part.key.name
-    out = []
-    if part.ctrl:
-        out.append("Ctrl")
-    if part.shift:
-        out.append("Shift")
-    if part.alt:
-        out.append("Alt")
-    if part.meta:
-        out.append("Meta")
-    out.append(_KEY_NAME_TO_JS.get(name, name))
-    return "+".join(out)
+    return SimpleKeyBinding(ctrl=ctrl, shift=shift, alt=alt, meta=meta, key=key)
+
+
+def js_key_text(keys: str) -> str:
+    """The text of a key string of the frontend to show to the user.
+
+    For example, "Ctrl+KeyK Ctrl+KeyO" -> "Ctrl+K Ctrl+O", the same text as the
+    shortcuts in the menus. The parts not supported by app-model are left as they are.
+    """
+    out: list[str] = []
+    for part in keys.split(" "):
+        *mods, code = part.split("+")
+        flags = {mod.lower(): True for mod in mods}
+        if set(flags) <= _MODIFIERS and (
+            simple := js_to_simple_keybinding(code, **flags)
+        ):
+            out.append(str(simple))
+        else:
+            out.append(part)
+    return " ".join(out)
 
 
 def keymap_for_app(app: HimenaApplication) -> dict[str, list[tuple[str, Expr | None]]]:
