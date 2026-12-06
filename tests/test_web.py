@@ -1808,6 +1808,18 @@ def test_settings_dialog(web_ui):
     assert len(list(web_ui.iter_windows())) == 1
 
 
+def test_output_command_shared_by_backends():
+    # Commands are registered in the registry shared by all the main windows. The Qt
+    # and the web plugins share one registration of the command, so that both can be
+    # installed in the same process (e.g. when the Qt tests run before these tests).
+    import himena_builtins.qt.output as qt_output
+    import himena_builtins.web.output as web_output
+    from himena.plugins import AppActionRegistry
+
+    assert qt_output.install_output_widget is web_output.install_output_widget
+    assert "builtins:output" in AppActionRegistry.instance()._actions
+
+
 def test_output_widget(web_ui):
     import logging
 
