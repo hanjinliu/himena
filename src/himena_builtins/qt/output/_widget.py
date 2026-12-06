@@ -9,9 +9,10 @@ from qtpy.QtCore import Qt, Signal
 from himena.qt._qfinderwidget import QFinderWidget
 from himena.consts import MonospaceFontFamily
 from himena.plugins import validate_protocol
+from himena_builtins._output import LOG_LEVELS
 
 if TYPE_CHECKING:
-    from himena_builtins.qt.output import OutputConfig
+    from himena_builtins._output import OutputConfig
 
 
 class QLogger(QtW.QPlainTextEdit):
@@ -88,7 +89,7 @@ class QtOutputWidget(QtW.QTabWidget):
         # logging
         logger_container = QtW.QWidget()
         self._log_level = QtW.QComboBox()
-        self._log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
+        self._log_level.addItems(LOG_LEVELS)
         self._log_level.setCurrentIndex(1)
         self._log_filter = QtW.QLineEdit()
         self._log_filter.setPlaceholderText("Log filter text")

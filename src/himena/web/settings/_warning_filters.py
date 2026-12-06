@@ -118,7 +118,9 @@ class WarningFilterRow(ui.element):
                 "Regular expression searched in the path of the file that raised the "
                 "warning, such as 'skimage'."
             )
-            remove = ui.button(icon="close", on_click=lambda: on_remove(self))
+            remove = ui.button(
+                icon="close", on_click=lambda: on_remove(self), color=None
+            )
             remove.props("flat dense round size=sm").tooltip("Remove this filter.")
 
     def to_filter(self) -> WarningFilter:
@@ -131,7 +133,9 @@ class WarningFilterRow(ui.element):
 
 def _field(value: str, placeholder: str, on_change: Callable[..., Any]) -> ui.input:
     field = ui.input(value=value, placeholder=placeholder, on_change=on_change)
-    field.props("dense outlined").classes("himena-settings-monospace")
+    field.props("dense outlined").classes(
+        "himena-settings-monospace himena-compact-field"
+    )
     return field
 
 
