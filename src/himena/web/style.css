@@ -14,6 +14,26 @@ body {
   overflow: hidden;
 }
 
+/* The default border of the outlined fields of Quasar (black at 24% opacity, only one
+   device pixel wide on high-DPI screens) is hard to see on the gray background of the
+   himena themes. The fields are drawn like the line edits of the Qt backend instead. */
+.q-field--outlined .q-field__control {
+  background-color: var(--himena-background-strong);
+}
+
+.q-field--outlined .q-field__control:before {
+  border-color: var(--himena-foreground-dim);
+}
+
+.q-field--outlined .q-field__control:hover:before {
+  border-color: var(--himena-foreground);
+}
+
+/* the selected rows of tables (e.g. the keybindings in the settings) */
+.q-table tbody tr.selected {
+  background-color: var(--himena-highlight-dim);
+}
+
 .himena-root {
   position: fixed;
   inset: 0;
@@ -214,6 +234,7 @@ body {
 
 .himena-side-panel-tab.himena-active {
   border-bottom-color: var(--himena-base-color);
+  background-color: var(--himena-background);
 }
 
 .himena-side-panel-close {
@@ -978,6 +999,8 @@ body {
   min-width: 24px !important;
   min-height: 24px !important;
   padding: 0 !important;
+  /* icons are drawn in the text color, as the tool buttons of the Qt backend */
+  color: var(--himena-foreground);
 }
 .himena-table-tool .himena-toolbar-icon {
   width: 18px;
@@ -1033,24 +1056,27 @@ body {
   font-size: 12px;
 }
 
-/* compact text fields */
-.himena-mgui-field.q-field--dense .q-field__control,
-.himena-mgui-field.q-field--dense .q-field__marginal {
+/* compact text fields (as high as the line edits of the Qt backend) */
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__control,
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__marginal {
   min-height: 26px;
   height: 26px;
 }
-.himena-mgui-field.q-field--dense .q-field__control {
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__control {
   padding: 0 6px;
 }
-.himena-mgui-field.q-field--dense .q-field__native,
-.himena-mgui-field.q-field--dense .q-field__input {
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__native,
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__input {
   min-height: 26px;
   padding: 0;
   font-size: 12px;
   color: var(--himena-foreground);
 }
-.himena-mgui-field.q-field--dense .q-field__native span {
+:is(.himena-mgui-field, .himena-compact-field).q-field--dense .q-field__native span {
   color: var(--himena-foreground);
+}
+.himena-compact-field .q-field__marginal {
+  font-size: 16px;
 }
 .himena-mgui-field .q-field__append .q-btn,
 .himena-mgui-field .q-field__prepend .q-btn {
@@ -1517,8 +1543,26 @@ body {
 
 .himena-settings-tabs .q-tab {
   justify-content: flex-start;
-  min-height: 32px;
+  min-height: 30px;
+  margin: 1px 0;
   font-size: 14px;
+  border-radius: 4px;
+  color: var(--himena-foreground);
+}
+
+.himena-settings-tabs .q-tab:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-settings-tabs .q-tab--active,
+.himena-settings-tabs .q-tab--active:hover {
+  background-color: var(--himena-highlight);
+  font-weight: bold;
+}
+
+.himena-settings-tabs .q-tab__indicator {
+  width: 3px !important;
+  background: var(--himena-base-color);
 }
 
 .himena-settings-panels {
@@ -1854,4 +1898,205 @@ body.himena-model-dragging * {
   flex-direction: column;
   gap: 8px;
   min-width: 320px;
+}
+
+/* ---------------------------------------------------------- output (stdout and logs) */
+
+.himena-output {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-output-tabs {
+  flex: none;
+  color: var(--himena-foreground);
+  border-bottom: 1px solid var(--himena-background-dim);
+}
+
+.himena-output-tabs .q-tab {
+  min-height: 26px;
+  padding: 0 12px;
+}
+
+.himena-output-tabs .q-tab__label {
+  font-size: 12px;
+}
+
+.himena-output-tabs .q-tab__indicator {
+  background: var(--himena-base-color);
+}
+
+.himena-output-panels {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.himena-output-panels > .q-panel > div,
+.himena-output-panels .q-tab-panel {
+  height: 100%;
+}
+
+.himena-output-panels .q-tab-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+}
+
+.himena-output-log-options {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.himena-output-log-options > .q-select {
+  flex: 0 0 110px;
+}
+
+.himena-output-log-options > .q-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.himena-log-view {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  outline: none;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 2px;
+  background-color: var(--himena-background-strong);
+  color: var(--himena-foreground);
+}
+
+.himena-log-view .q-scrollarea__content {
+  padding: 2px 4px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* keep the height of empty lines */
+.himena-log-view .q-scrollarea__content > :empty::before {
+  content: "\200b";
+}
+
+.himena-log-view .himena-log-debug {
+  color: var(--himena-foreground-dim);
+}
+
+.himena-log-view .himena-log-warning {
+  color: #b86e00;
+}
+
+.himena-log-view .himena-log-error {
+  color: #d32f2f;
+}
+
+.body--dark .himena-log-view .himena-log-warning {
+  color: #ffb74d;
+}
+
+.body--dark .himena-log-view .himena-log-error {
+  color: #ef5350;
+}
+
+/* ------------------------------------------------------------------------ JSON editor */
+
+.himena-json-edit {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  /* colors of svelte-jsoneditor from the himena theme */
+  --jse-theme-color: var(--himena-base-color);
+  --jse-theme-color-highlight: var(--himena-highlight-strong);
+  --jse-background-color: var(--himena-background-strong);
+  --jse-text-color: var(--himena-foreground);
+  --jse-text-readonly: var(--himena-foreground-dim);
+  --jse-main-border: 1px solid var(--himena-background-dim);
+  --jse-panel-background: var(--himena-background);
+  --jse-panel-color: var(--himena-foreground);
+  --jse-panel-border: 1px solid var(--himena-background-dim);
+  --jse-panel-button-background-highlight: var(--himena-highlight-dim);
+  --jse-navigation-bar-background: var(--himena-background);
+  --jse-navigation-bar-background-highlight: var(--himena-highlight-dim);
+  --jse-navigation-bar-dropdown-color: var(--himena-foreground);
+  --jse-hover-background-color: var(--himena-background-dim);
+  --jse-selection-background-color: var(--himena-highlight);
+  --jse-selection-background-inactive-color: var(--himena-highlight-dim);
+  --jse-key-color: var(--himena-foreground);
+  --jse-delimiter-color: var(--himena-foreground-dim);
+  --jse-input-background: var(--himena-background-strong);
+  --jse-input-border: 1px solid var(--himena-foreground-dim);
+  --jse-modal-background: var(--himena-background);
+  --jse-collapsed-items-background-color: var(--himena-background);
+  --jse-table-header-background: var(--himena-background-dim);
+  --jse-table-header-background-highlight: var(--himena-highlight-dim);
+  --jse-font-size: 13px;
+  --jse-font-size-mono: 13px;
+  --jse-font-size-main-menu: 13px;
+  --jse-menu-button-size: 26px;
+  --jse-padding: 6px;
+}
+
+.himena-json-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.himena-json-editor .jse-main {
+  height: 100%;
+  min-height: 0;
+}
+
+.body--dark .himena-json-edit {
+  /* tells the editor to use the dark theme of CodeMirror in the text mode */
+  --jse-theme: dark;
+  --jse-text-color-inverse: #4d4d4d;
+  --jse-key-color: #9cdcfe;
+  --jse-value-color-number: #b5cea8;
+  --jse-value-color-boolean: #569cd6;
+  --jse-value-color-null: #569cd6;
+  --jse-value-color-string: #ce9178;
+  --jse-value-color-url: #ce9178;
+  --jse-edit-outline: 2px solid var(--himena-foreground);
+  --jse-active-line-background-color: rgba(255, 255, 255, 0.06);
+  --jse-context-menu-background: #4b4b4b;
+  --jse-context-menu-background-highlight: #595959;
+  --jse-context-menu-separator-color: #595959;
+  --jse-context-menu-color: var(--himena-foreground);
+  --jse-context-menu-pointer-background: #737373;
+  --jse-context-menu-pointer-background-highlight: #818181;
+  --jse-tooltip-background: #4b4b4b;
+  --jse-tooltip-border: 1px solid #737373;
+  --jse-tooltip-action-button-background: #737373;
+  --jse-tag-background: #444444;
+  --jse-tag-color: #bdbdbd;
+  --jse-collapsed-items-link-color: #b2b2b2;
+  --jse-collapsed-items-selected-background-color: #565656;
+  --jse-table-row-odd-background: rgba(255, 255, 255, 0.1);
+  --jse-search-match-color: #724c27;
+  --jse-search-match-outline: 1px solid #966535;
+  --jse-search-match-active-color: #9f6c39;
+  --jse-search-match-active-outline: 1px solid #bb7f43;
+  --jse-button-background: #808080;
+  --jse-button-background-highlight: #7a7a7a;
+  --jse-button-color: #e0e0e0;
+  --jse-button-secondary-background: #494949;
+  --jse-button-secondary-background-highlight: #5d5d5d;
+  --jse-a-color: #55abff;
+  --jse-a-color-highlight: #4387c9;
+  --jse-svelte-select-background: #3d3d3d;
+  --jse-svelte-select-border: 1px solid #4f4f4f;
+  --jse-color-picker-background: #656565;
 }

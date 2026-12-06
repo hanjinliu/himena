@@ -64,7 +64,9 @@ class KeybindEdit(ui.element):
         self._pending: str | None = None
         with self:
             self._search = ui.input(placeholder="Type to search keybindings ...")
-            self._search.props("dense outlined clearable").classes("w-full")
+            self._search.props("dense outlined clearable").classes(
+                "w-full himena-compact-field"
+            )
             self._search.tooltip(
                 "Search keybindings by command title, keybinding, or command ID."
             )
@@ -85,7 +87,7 @@ class KeybindEdit(ui.element):
                 self._command_label = ui.label("").classes("himena-settings-command")
                 self._recorder = ui.input(placeholder="Press keys ...")
                 self._recorder.props("dense outlined readonly").classes(
-                    "himena-keybind-recorder"
+                    "himena-keybind-recorder himena-compact-field"
                 )
                 self._recorder.tooltip(
                     "Click here and press the new keybinding. Backspace to clear."

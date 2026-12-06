@@ -31,7 +31,9 @@ class PluginConfigs(ui.element):
         self._groups: dict[str, tuple[Element, str, mgw.Container]] = {}
         with self:
             self._filter = ui.input(placeholder="Type to filter ...")
-            self._filter.props("dense outlined clearable").classes("w-full")
+            self._filter.props("dense outlined clearable").classes(
+                "w-full himena-compact-field"
+            )
             self._filter.tooltip("Filter plugin config parameters by label text.")
             self._body = ui.element("div").classes("himena-settings-scroll")
         self._filter.on_value_change(lambda e: self.filter_configs(e.value or ""))

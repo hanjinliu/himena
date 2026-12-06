@@ -1060,7 +1060,7 @@ class WebMainWindow(BackendMainWindow[Element]):
             with card:
                 with ui.row().classes("w-full items-center no-wrap gap-1"):
                     ui.label(title).classes("himena-notification-title")
-                    ui.button(icon="close", on_click=card.delete).props(
+                    ui.button(icon="close", on_click=card.delete, color=None).props(
                         "flat dense round size=xs"
                     )
                 ui.label(text).classes("himena-notification-text")
@@ -1169,7 +1169,7 @@ class WebMainWindow(BackendMainWindow[Element]):
             ):
                 with ui.row().classes("w-full items-center no-wrap"):
                     ui.label(title).classes("text-bold").style("flex: 1")
-                    ui.button(icon="close", on_click=dialog.close).props(
+                    ui.button(icon="close", on_click=dialog.close, color=None).props(
                         "flat dense round size=sm"
                     )
         front.move(card)

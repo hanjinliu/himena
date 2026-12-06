@@ -85,7 +85,9 @@ class WebExcelEdit(ui.element):
                     "dense no-caps inline-label align=left breakpoint=0 outside-arrows "
                     "mobile-arrows active-color=primary indicator-color=primary"
                 ).classes("himena-excel-tabs")
-                self._add_btn = ui.button(icon="add", on_click=self.add_new_tab)
+                self._add_btn = ui.button(
+                    icon="add", on_click=self.add_new_tab, color=None
+                )
                 self._add_btn.props("flat dense round size=sm").tooltip("New sheet")
             self._panels = ui.tab_panels(self._tabs, animated=False)
             self._panels.classes("himena-excel-panels")

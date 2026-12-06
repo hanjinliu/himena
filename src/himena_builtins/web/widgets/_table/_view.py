@@ -336,12 +336,12 @@ def _icon_data_uri(icon: str | Path) -> str:
 def icon_button(
     icon: str | Path, tooltip: str, callback: Callable[[], Any]
 ) -> ui.button:
-    """A flat button with an icon (colored by the theme).
+    """A flat button with an icon (drawn in the text color, as the Qt tool buttons).
 
     `icon` is the name of a builtin icon, or the path to a monochrome SVG file.
     """
     uri = _icon_data_uri(icon)
-    with ui.button(on_click=callback).props("flat dense size=sm") as btn:
+    with ui.button(on_click=callback, color=None).props("flat dense size=sm") as btn:
         icon_el = ui.element("span").classes("himena-toolbar-icon")
         # set the style dict directly: the ";" in the data URI breaks `.style()`
         icon_el._style["mask-image"] = f'url("{uri}")'

@@ -1,5 +1,6 @@
 from himena_builtins.web.widgets.text import WebTextEdit, TextEditConfigs
 from himena_builtins.web.widgets.text_previews import WebMarkdownEdit, WebRichTextEdit
+from himena_builtins.web.widgets.json_edit import WebJsonEdit
 from himena_builtins.web.widgets.table import WebSpreadsheet, SpreadsheetConfigs
 from himena_builtins.web.widgets.dataframe import (
     WebDataFrameView,
@@ -18,6 +19,7 @@ __all__ = [
     "TextEditConfigs",
     "WebRichTextEdit",
     "WebMarkdownEdit",
+    "WebJsonEdit",
     "WebSpreadsheet",
     "SpreadsheetConfigs",
     "WebDataFrameView",
