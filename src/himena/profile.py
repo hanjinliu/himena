@@ -1,7 +1,9 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
-from typing import Any, Iterable
+import re
+import sys
+from typing import Any, Iterable, Literal
 import warnings
 from platformdirs import user_data_dir
 from pydantic import BaseModel, Field, field_validator
@@ -10,7 +12,29 @@ from packaging.version import Version
 from himena.consts import ALLOWED_LETTERS
 
 
-USER_DATA_DIR = Path(user_data_dir("himena"))
+# Name of the marker file that installer/build.py writes into the root of the
+# stand-alone bundle, next to the bundled "python" directory.
+STANDALONE_MARKER = "himena-standalone"
+
+
+def is_standalone_app() -> bool:
+    """Whether himena is running from the stand-alone (installer) app."""
+    root = Path(sys.prefix).parent
+    if (root / STANDALONE_MARKER).is_file():
+        return True
+    return False
+
+
+def _default_user_data_dir() -> Path:
+    # The stand-alone app keeps all user data (profiles, recent files, plugin
+    # data, ...) inside its own directory so that it is self-contained.
+    _user_data_dir = Path(user_data_dir("himena"))
+    if is_standalone_app():
+        _user_data_dir = _user_data_dir / "himena-standalone"
+    return _user_data_dir
+
+
+USER_DATA_DIR = _default_user_data_dir()
 
 
 @contextmanager
@@ -43,24 +67,24 @@ def profile_dir() -> Path:
 # NOTE: The version that added this `DEFAULT_PLUGINS` variable is 0.0.8.
 DEFAULT_PLUGINS: list[tuple[str, Version]] = [
     # Dock widgets
-    ("himena_builtins.qt.console", Version("0.0.0")),
-    ("himena_builtins.qt.explorer", Version("0.0.0")),
-    ("himena_builtins.qt.favorites", Version("0.0.9")),
-    ("himena_builtins.qt.history", Version("0.0.0")),
-    ("himena_builtins.qt.output", Version("0.0.0")),
-    ("himena_builtins.qt.full_workflow", Version("0.0.13")),
+    ("himena_builtins.widget_impl.console", Version("0.0.0")),
+    ("himena_builtins.widget_impl.explorer", Version("0.0.0")),
+    ("himena_builtins.widget_impl.favorites", Version("0.0.9")),
+    ("himena_builtins.widget_impl.history", Version("0.0.0")),
+    ("himena_builtins.widget_impl.output", Version("0.0.0")),
+    ("himena_builtins.widget_impl.full_workflow", Version("0.0.13")),
     # Matplotlib
-    ("himena_builtins.qt.plot", Version("0.0.0")),
+    ("himena_builtins.widget_impl.plot", Version("0.0.0")),
     # Widgets
-    ("himena_builtins.qt.array", Version("0.0.8")),
-    ("himena_builtins.qt.basic", Version("0.0.8")),
-    ("himena_builtins.qt.dataframe", Version("0.0.8")),
-    ("himena_builtins.qt.image", Version("0.0.8")),
-    ("himena_builtins.qt.ipynb", Version("0.0.8")),
-    ("himena_builtins.qt.rois", Version("0.0.8")),
-    ("himena_builtins.qt.stack", Version("0.0.8")),
-    ("himena_builtins.qt.table", Version("0.0.8")),
-    ("himena_builtins.qt.text", Version("0.0.8")),
+    ("himena_builtins.widget_impl.array", Version("0.0.8")),
+    ("himena_builtins.widget_impl.basic", Version("0.0.8")),
+    ("himena_builtins.widget_impl.dataframe", Version("0.0.8")),
+    ("himena_builtins.widget_impl.image", Version("0.0.8")),
+    ("himena_builtins.widget_impl.ipynb", Version("0.0.8")),
+    ("himena_builtins.widget_impl.rois", Version("0.0.8")),
+    ("himena_builtins.widget_impl.stack", Version("0.0.8")),
+    ("himena_builtins.widget_impl.table", Version("0.0.8")),
+    ("himena_builtins.widget_impl.text", Version("0.0.8")),
     # Tools
     ("himena_builtins.tools.array", Version("0.0.8")),
     ("himena_builtins.tools.conversions", Version("0.0.8")),
@@ -83,6 +107,29 @@ def _default_plugins() -> list[str]:
     return [place for place, _ in DEFAULT_PLUGINS]
 
 
+_OLD_WIDGET_PLUGIN_PREFIX = "himena_builtins.qt."
+_WIDGET_IMPL_PREFIX = "himena_builtins.widget_impl."
+
+
+def _migrate_plugin_names(plugins: Iterable[str]) -> list[str]:
+    """Update the plugin names saved by older versions.
+
+    The built-in widget plugins such as "himena_builtins.qt.text" were renamed to
+    "himena_builtins.widget_impl.text", which selects the implementation for the
+    GUI backend.
+    """
+    defaults = set(_default_plugins())
+    out: list[str] = []
+    for name in plugins:
+        if name.startswith(_OLD_WIDGET_PLUGIN_PREFIX):
+            new_name = _WIDGET_IMPL_PREFIX + name[len(_OLD_WIDGET_PLUGIN_PREFIX) :]
+            if new_name in defaults:
+                name = new_name
+        if name not in out:
+            out.append(name)
+    return out
+
+
 def _current_version() -> str:
     """Get the current version of himena."""
     try:
@@ -99,6 +146,62 @@ class KeyBindingOverride(BaseModel):
         return self.key.replace(", ", " ")
 
 
+class WarningFilter(BaseModel):
+    """Filter that determines whether a warning is shown in the GUI."""
+
+    category: str = Field(
+        default="",
+        description="Name of the warning category, such as `DeprecationWarning` or "
+        "the fully qualified name `numpy.exceptions.VisibleDeprecationWarning`. "
+        "Subclasses of the category also match. An empty string matches any category.",
+    )
+    message: str = Field(
+        default="",
+        description="Regular expression searched in the warning message. An empty "
+        "string matches any message.",
+    )
+    module: str = Field(
+        default="",
+        description="Regular expression searched in the path of the file that raised "
+        "the warning. An empty string matches any file.",
+    )
+
+    def matches(self, warning: warnings.WarningMessage) -> bool:
+        """True if the given warning matches this filter."""
+        return (
+            self._matches_category(warning.category)
+            and _regex_search(self.message, str(warning.message))
+            and _regex_search(self.module, _norm_path(warning.filename))
+        )
+
+    def _matches_category(self, category: Any) -> bool:
+        if not self.category:
+            return True
+        if not (isinstance(category, type) and issubclass(category, Warning)):
+            return False
+        for cls in category.__mro__:
+            if not issubclass(cls, Warning):
+                continue  # BaseException, Exception and object
+            if self.category in (cls.__name__, f"{cls.__module__}.{cls.__qualname__}"):
+                return True
+        return False
+
+
+def _regex_search(pattern: str, text: str) -> bool:
+    """True if `pattern` is empty or is found in `text`."""
+    if not pattern:
+        return True
+    try:
+        return re.search(pattern, text) is not None
+    except re.error:
+        # An invalid regular expression should not break the notification.
+        return False
+
+
+def _norm_path(path: Any) -> str:
+    return str(path).replace("\\", "/")
+
+
 class AppProfile(BaseModel):
     """Model of a profile."""
 
@@ -112,6 +215,11 @@ class AppProfile(BaseModel):
         description="Version of this profile created.",
         frozen=True,
     )
+    backend: str = Field(
+        default="qt",
+        description="GUI backend of the application. Fixed when the profile is created.",
+        frozen=True,
+    )
     plugins: list[str] = Field(
         default_factory=_default_plugins, description="List of plugins to load."
     )
@@ -122,6 +230,10 @@ class AppProfile(BaseModel):
     )
     keybinding_overrides: list[KeyBindingOverride] = Field(default_factory=list)
     plugin_configs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    warning_filters: list[WarningFilter] = Field(
+        default_factory=list,
+        description="Filters that determine which warnings are shown in the GUI.",
+    )
 
     @classmethod
     def from_json(cls, path) -> "AppProfile":
@@ -129,6 +241,8 @@ class AppProfile(BaseModel):
         with open(path) as f:
             data = json.load(f)
         version_saved = Version(data.get("version", "0.0.1"))
+        if "plugins" in data:
+            data["plugins"] = _migrate_plugin_names(data["plugins"])
         self = cls(**data)
         if version_saved < Version(_current_version()):
             for place, version_added in DEFAULT_PLUGINS:
@@ -170,6 +284,31 @@ class AppProfile(BaseModel):
     def with_plugin_configs(self, configs: dict[str, dict[str, Any]]) -> "AppProfile":
         """Return a new profile with new plugin configs."""
         return self.model_copy(update={"plugin_configs": configs})
+
+    def with_startup_commands(self, command_ids: Iterable[str]) -> "AppProfile":
+        """Return a new profile with new startup commands.
+
+        The parameters of the commands that are already in the startup commands are
+        kept, and new commands are executed without parameters.
+        """
+        params = dict(self.startup_commands)
+        commands = [(cmd, params.get(cmd)) for cmd in command_ids]
+        return self.model_copy(update={"startup_commands": commands})
+
+    def with_warning_filters(self, filters: list[WarningFilter]) -> "AppProfile":
+        """Return a new profile with new warning filters."""
+        return self.model_copy(update={"warning_filters": list(filters)})
+
+    def is_warning_filtered(self, warning: warnings.WarningMessage) -> bool:
+        """True if the warning should not be shown in the GUI.
+
+        Filters are checked in order and the first matched one determines the result,
+        just like the filters of the built-in `warnings` module.
+        """
+        for filt in self.warning_filters:
+            if filt.matches(warning):
+                return True
+        return False
 
     def with_keybinding_override(self, key: str, command_id: str) -> "AppProfile":
         """Return a new profile with new keybind overrides."""
@@ -217,6 +356,13 @@ class AppProfile(BaseModel):
                 # the internal widget should always has the method "update_configs"
                 dock.update_configs(params)
 
+    @field_validator("startup_commands", mode="before")
+    def _validate_startup_commands(cls, value):
+        # The settings dialog of older versions saved the command IDs only.
+        if isinstance(value, list):
+            return [(each, None) if isinstance(each, str) else each for each in value]
+        return value
+
     @field_validator("name")
     def _validate_name(cls, value):
         # check if value is a valid file name
@@ -254,14 +400,30 @@ def iter_app_profiles() -> Iterable[AppProfile]:
             warnings.warn(f"Could not load profile {path}.")
 
 
-def new_app_profile(name: str) -> AppProfile:
-    """Create a new profile."""
+def new_app_profile(name: str, backend: Literal["qt", "web"] = "qt") -> AppProfile:
+    """Create a new profile that uses the given GUI backend."""
     path = profile_dir() / f"{name}.json"
     if path.exists():
         raise ValueError(f"Profile {name!r} already exists.")
-    profile = AppProfile.default().with_name(name)
+    profile = AppProfile(name=name, backend=backend)
     profile.save(path)
     return profile
+
+
+def parse_profile_spec(spec: str) -> tuple[str, Literal["qt", "web", "web.native"]]:
+    """Parse "name[backend]" (such as "myprof[web]") into the name and the backend.
+
+    The backend is "qt" if not given.
+    """
+    _allowed = ("qt", "web", "web.native")
+    if match := re.fullmatch(r"(.*)\[([^\[\]]*)\]", spec.strip()):
+        name, backend = match.group(1).strip(), match.group(2).strip().lower()
+        if backend not in _allowed:
+            raise ValueError(
+                f"Unknown backend {backend!r} in {spec!r}. Must be one of {_allowed}."
+            )
+        return name, backend
+    return spec.strip(), "qt"
 
 
 def remove_app_profile(name: str) -> None:

@@ -5,22 +5,27 @@ from io import TextIOWrapper
 import socket
 from dataclasses import dataclass, asdict
 import yaml
+from contextlib import suppress
 from pydantic import BaseModel, Field
 
 
-def lock_file_path(name: str) -> Path:
-    """Get the lock file path."""
+def lock_file_dir() -> Path:
     from himena.profile import data_dir
 
-    dir_path = data_dir() / "lock"
+    return data_dir() / "lock"
+
+
+def lock_file_path(name: str, port: int) -> Path:
+    """Get the lock file path."""
+    dir_path = lock_file_dir()
     if not dir_path.exists():
         dir_path.mkdir(parents=True)
-    return dir_path / f"{name}.lock"
+    return dir_path / f"{name}+{port}.lock"
 
 
-def get_unique_lock_file(name: str) -> TextIOWrapper | None:
+def get_unique_lock_file(name: str, port: int) -> TextIOWrapper | None:
     """Create a lock file, return None if it already exists."""
-    lock_file = lock_file_path(name)
+    lock_file = lock_file_path(name, port)
     if lock_file.exists():
         return None
     return lock_file.open("w")
@@ -36,9 +41,9 @@ class SocketInfo:
         return asdict(self)
 
     @classmethod
-    def from_lock(cls, name: str) -> SocketInfo:
+    def from_lock(cls, name: str, port: int) -> SocketInfo:
         """Get the socket info from the lock file."""
-        with lock_file_path(name).open("r") as f:
+        with lock_file_path(name, port).open("r") as f:
             yml = yaml.load(f, Loader=yaml.Loader)
         if yml is None:
             yml = {}
@@ -56,12 +61,34 @@ class SocketInfo:
             files=files or [],
         )
         try:
+            # will be handled in QtEventLoopHandler
+            data.send(self.host, self.port)
+        except Exception as e:
+            print(
+                f"Tried to send file to {self.host}:{self.port} but socket is not "
+                f"available: {e}"
+            )
+            return False
+        else:
+            print(f"Sent data to {profile!r} window at {self.host}:{self.port}.")
+            return True
+
+    def send_close_request(self, profile: str) -> bool:
+        """Send a request to close the window."""
+        data = InterProcessData(
+            profile_name=profile,
+            request_close=True,
+        )
+        try:
+            # will be handled in QtEventLoopHandler
             data.send(self.host, self.port)
         except Exception as e:
             print(f"Socket is not available: {e}")
+            if (lock := lock_file_path(profile, self.port)).exists():
+                with suppress(Exception):
+                    lock.unlink(missing_ok=True)
             return False
         else:
-            print(f"Sent data to {profile} window at {self.host}:{self.port}.")
             return True
 
 
@@ -70,6 +97,9 @@ class InterProcessData(BaseModel):
 
     profile_name: str = Field(..., description="Name of the profile")
     files: list[str] = Field(default_factory=list, description="List of files to send")
+    request_close: bool = Field(
+        default=False, description="Whether to request the window to close"
+    )
 
     def to_bytes(self) -> bytes:
         """Convert the data to bytes."""

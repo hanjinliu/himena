@@ -1,4 +1,7 @@
+"""Qt implementation of ROI items."""
+
 from __future__ import annotations
+
 from contextlib import contextmanager
 import math
 from enum import Enum, auto
@@ -8,12 +11,14 @@ import numpy as np
 from typing import Iterable, Iterator, TYPE_CHECKING
 
 from himena.standards import roi
+from himena.widgets import show_tooltip
 
 if TYPE_CHECKING:
     from typing import Self
+    from himena_builtins.qt.widgets._image_components import QImageGraphicsView
 
 
-class QRoi(QtW.QGraphicsItem):
+class _QRoiBase:
     """The base class for all ROI items."""
 
     def __repr__(self) -> str:
@@ -63,8 +68,19 @@ class QRoi(QtW.QGraphicsItem):
         """Description that will be shown in the tooltip when the ROI is drawn."""
         return ""
 
+    if TYPE_CHECKING:
 
-class QLineRoi(QtW.QGraphicsLineItem, QRoi):
+        def boundingRect(self) -> QtCore.QRectF: ...
+        def setPen(self, pen: QtGui.QPen): ...
+        def pen(self) -> QtGui.QPen: ...
+        def scene(self) -> QtW.QGraphicsScene | None: ...
+
+
+class QRoi(QtW.QGraphicsItem, _QRoiBase):
+    """The base class for all ROI items."""
+
+
+class QLineRoi(QtW.QGraphicsLineItem, _QRoiBase):
     changed = Signal(QtCore.QLineF)
 
     def toRoi(self) -> roi.LineRoi:
@@ -105,19 +121,19 @@ class QLineRoi(QtW.QGraphicsLineItem, QRoi):
 
     def short_description(self, xscale: float, yscale: float, unit: str) -> str:
         x1, y1, x2, y2 = self._coordinates()
-        start = f"{x1:.1f}, {y1:.1f}"
-        end = f"{x2:.1f}, {y2:.1f}"
+        start = f"({x1:.1f}, {y1:.1f})"
+        end = f"({x2:.1f}, {y2:.1f})"
         dx, dy = x2 - x1, y2 - y1
         length_px = math.sqrt(dx**2 + dy**2)
         ang_px = self.toRoi().angle()
         if not unit:
-            return f"start=({start}), end=({end}), length={length_px:.1f}, angle={ang_px:.1f}°"
+            return f"start={start}<br>end={end}<br>length={length_px:.1f}<br>angle={ang_px:.1f}°"
         length = math.sqrt((dx * xscale) ** 2 + (dy * yscale) ** 2)
         ang = -math.degrees(math.atan2(dy * yscale, dx * xscale))
-        return f"start=({start})<br>end=({end})<br>length={length_px:.1f} px ({length:.1f} {unit})<br>angle={ang_px:.1f}° (scaled: {ang:.1f}°)"
+        return f"start={start}<br>end={end}<br>length={length_px:.1f} px ({length:.1f} {unit})<br>angle={ang_px:.1f}° (scaled: {ang:.1f}°)"
 
 
-class QRectRoiBase(QRoi):
+class QRectRoiBase(_QRoiBase):
     changed = Signal(QtCore.QRectF)
 
 
@@ -364,9 +380,9 @@ class QRotatedRectangleRoi(QRotatedRoiBase):
         p11 = center + vx / 2 + vy / 2
         return p00, p01, p11, p10
 
-    def paint(self, painter, option, widget):
+    def paint(self, painter: QtGui.QPainter, option, widget):
         painter.setPen(self.pen())
-        painter.drawPolygon(*self._corner_points())
+        painter.drawPolygon(self._corner_points())
 
     def boundingRect(self):
         points = self._corner_points()
@@ -385,7 +401,7 @@ class QRotatedRectangleRoi(QRotatedRoiBase):
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setPen(self.pen())
         painter.setTransform(self._thumbnail_transform(pixmap.width(), pixmap.height()))
-        painter.drawPolygon(*self._corner_points())
+        painter.drawPolygon(self._corner_points())
         painter.end()
         return pixmap
 
@@ -419,9 +435,9 @@ class QRotatedEllipseRoi(QRotatedRoiBase):
         points = self._point_array()
         return [QtCore.QPointF(x, y) for x, y in points]
 
-    def paint(self, painter, option, widget):
+    def paint(self, painter: QtGui.QPainter, option, widget):
         painter.setPen(self.pen())
-        painter.drawPolygon(*self._dense_points())
+        painter.drawPolygon(self._dense_points())
 
     def boundingRect(self):
         points = self._point_array()
@@ -438,7 +454,7 @@ class QRotatedEllipseRoi(QRotatedRoiBase):
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setPen(self.pen())
         painter.setTransform(self._thumbnail_transform(pixmap.width(), pixmap.height()))
-        painter.drawPolygon(*self._dense_points())
+        painter.drawPolygon(self._dense_points())
         painter.end()
         return pixmap
 
@@ -446,7 +462,7 @@ class QRotatedEllipseRoi(QRotatedRoiBase):
         return "rotated ellipse"
 
 
-class QSegmentedLineRoi(QtW.QGraphicsPathItem, QRoi):
+class QSegmentedLineRoi(QtW.QGraphicsPathItem, _QRoiBase):
     changed = Signal(QtGui.QPainterPath)
 
     def __init__(self, xs: Iterable[float], ys: Iterable[float], parent=None):
@@ -487,10 +503,11 @@ class QSegmentedLineRoi(QtW.QGraphicsPathItem, QRoi):
         """Number of points in the line."""
         return self.path().elementCount()
 
-    def update_point(self, ith: int, pos: QtCore.QPointF):
+    def update_point(self, ith: int, pos: QtCore.QPointF, view: QImageGraphicsView):
         path = self.path()
         path.setElementPositionAt(ith, pos.x(), pos.y())
         self.setPath(path)
+        show_tooltip(_tooltip_for_point_from_view(view, ith, pos))
 
     def makeThumbnail(self, pixmap: QtGui.QPixmap) -> QtGui.QPixmap:
         painter = QtGui.QPainter(pixmap)
@@ -512,6 +529,10 @@ class QSegmentedLineRoi(QtW.QGraphicsPathItem, QRoi):
 
     def _roi_type(self) -> str:
         return "segmented line"
+
+    def short_description(self, xscale: float, yscale: float, unit: str) -> str:
+        npoints = self.count()
+        return f"{npoints} points"
 
 
 class QPolygonRoi(QSegmentedLineRoi):
@@ -570,6 +591,8 @@ class QPointRoiBase(QRoi):
         option: QtW.QStyleOptionGraphicsItem,
         widget: QtW.QWidget,
     ):
+        if (scene := self.scene()) is None:
+            return
         painter.setPen(self.pen())
         painter.setBrush(self.brush())
         tr = painter.transform()
@@ -579,7 +602,7 @@ class QPointRoiBase(QRoi):
             xy_transformed = tr.map(pt)
             painter.translate(xy_transformed)
             painter.drawPath(self._symbol)
-        self.scene().update()
+        scene.update()
 
     def makeThumbnail(self, pixmap: QtGui.QPixmap) -> QtGui.QPixmap:
         painter = QtGui.QPainter(pixmap)
@@ -620,6 +643,14 @@ class QPointRoi(QPointRoiBase):
     def translate(self, dx: float, dy: float):
         self.setPoint(QtCore.QPointF(self._point.x() + dx, self._point.y() + dy))
 
+    def short_description(self, xscale: float, yscale: float, unit: str) -> str:
+        x, y = self._point.x(), self._point.y()
+        if not unit:
+            return f"x={x:.1f}<br>y={y:.1f}"
+        x_scaled = x * xscale
+        y_scaled = y * yscale
+        return f"x={x:.1f} ({x_scaled:.1f} {unit})<br>y={y:.1f} ({y_scaled:.1f} {unit})"
+
     def boundingRect(self) -> QtCore.QRectF:
         return QtCore.QRectF(
             self._point.x() - self._size,
@@ -651,10 +682,11 @@ class QPointsRoi(QPointRoiBase):
     def pointAt(self, idx: int) -> QtCore.QPointF:
         return self._points[idx]
 
-    def update_point(self, idx: int, pos: QtCore.QPointF):
+    def update_point(self, idx: int, pos: QtCore.QPointF, view: QImageGraphicsView):
         self._points[idx] = pos
         self.changed.emit(self._points)
         self._bounding_rect_cache = None
+        show_tooltip(_tooltip_for_point_from_view(view, idx, pos))
 
     def toRoi(self) -> roi.PointsRoi2D:
         xs: list[float] = []
@@ -675,6 +707,10 @@ class QPointsRoi(QPointRoiBase):
         self._points.append(pos)
         self.changed.emit(self._points)
         self._bounding_rect_cache = None
+
+    def short_description(self, xscale: float, yscale: float, unit: str) -> str:
+        npoints = len(self._points)
+        return f"{npoints} points"
 
     def boundingRect(self) -> QtCore.QRectF:
         if self._bounding_rect_cache is None:
@@ -705,7 +741,7 @@ class QPointsRoi(QPointRoiBase):
         return [(0.2, 0.2), (0.5, 0.8), (0.8, 0.6)]
 
 
-class QCircleRoi(QtW.QGraphicsEllipseItem, QRoi):
+class QCircleRoi(QtW.QGraphicsEllipseItem, _QRoiBase):
     changed = Signal(QtCore.QRectF)
 
     def __init__(self, x: float, y: float, radius: float, parent=None):
@@ -785,6 +821,25 @@ class QCircleRoi(QtW.QGraphicsEllipseItem, QRoi):
 def _may_be_ints(*values: float) -> list[int | float]:
     """Convert values to int if they are close to an integer."""
     return [int(v) if abs(v - round(v)) < 1e-6 else v for v in values]
+
+
+def _tooltip_for_point_from_view(
+    view: QImageGraphicsView, ith: int, pos: QtCore.QPointF
+):
+    xscale = yscale = view._scale_bar_widget._scale
+    unit = view._scale_bar_widget._unit
+    return _tooltip_for_point(xscale, yscale, unit, ith, pos)
+
+
+def _tooltip_for_point(
+    xscale: float, yscale: float, unit: str, ith: int, pos: QtCore.QPointF
+):
+    if unit:
+        x_scaled = pos.x() * xscale
+        y_scaled = pos.y() * yscale
+        return f"Point {ith}<br>x={pos.x():.1f} ({x_scaled:.1f} {unit})<br>y={pos.y():.1f} ({y_scaled:.1f} {unit})"
+    else:
+        return f"Point {ith}<br>x={pos.x():.1f}<br>y={pos.y():.1f})"
 
 
 class MouseMode(Enum):

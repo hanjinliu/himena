@@ -9,11 +9,9 @@ from app_model.types import (
     KeyChord,
     StandardKeyBinding,
 )
-from himena.data_wrappers import wrap_array
 from himena._descriptors import SaveToNewPath
-from himena.consts import StandardType, MenuId
-from himena.plugins import configure_gui, ReaderPlugin
-from himena.standards.model_meta import ImageMeta
+from himena.consts import MenuId
+from himena.plugins import configure_gui, ReaderPlugin, ClipboardReaderPlugin
 from himena.widgets import MainWindow, SubWindow
 from himena import _providers, workflow as _wf
 from himena.types import (
@@ -168,7 +166,6 @@ def watch_file_using_from_dialog(ui: MainWindow) -> Parametric:
         model = _open_file_using_reader(file_path, reader, editable=False)
         win = ui.add_data_model(model)
         win._switch_to_file_watch_mode()
-        return None
 
     return choose_a_plugin
 
@@ -278,32 +275,54 @@ def open_new(ui: MainWindow) -> WidgetDataModel:
 
 @ACTIONS.append_from_fn(
     id="paste-as-window",
-    title="Paste As Window",
+    title="From Clipboard",
     menus=[MenuId.FILE_NEW],
     enablement=~_ctx.is_subwindow_focused,
     keybindings=[StandardKeyBinding.Paste],
 )
 def paste_from_clipboard(ui: MainWindow) -> WidgetDataModel:
     """Paste the clipboard data as a sub-window."""
-    if data := ui._backend_main_window._clipboard_data():
-        title = "Clipboard"
-        if (image := data.image) is not None:
-            shape = wrap_array(image).shape
-            if len(shape) == 3 and shape[-1] in (3, 4):
-                meta = ImageMeta(axes=["y", "x", "c"], is_rgb=True)
-            else:
-                meta = None
-            return WidgetDataModel(
-                value=image, type=StandardType.IMAGE, title=title, metadata=meta
-            )
-        elif files := data.files:
+
+    if data := ui.clipboard:
+        if files := data.files:
             ui.read_files(files)
             return None
-        elif html := data.html:
-            return WidgetDataModel(value=html, type=StandardType.HTML, title=title)
-        elif text := data.text:
-            return WidgetDataModel(value=text, type=StandardType.TEXT, title=title)
-        raise ValueError("No data to paste from clipboard.")
+        store = _providers.ClipboardReaderStore.instance()
+        model = store.run(data)
+        model.title = "Clipboard"
+        return model
+    raise Cancelled
+
+
+@ACTIONS.append_from_fn(
+    id="paste-as-window-using",
+    title="From Clipboard As ...",
+    menus=[MenuId.FILE_NEW],
+    enablement=~_ctx.is_subwindow_focused,
+    keybindings=[KeyBindingRule(primary=KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyV)],
+)
+def from_clipboard_as(ui: MainWindow) -> WidgetDataModel:
+    """Paste the clipboard data using selected plugin."""
+
+    if data := ui.clipboard:
+        _store = _providers.ClipboardReaderStore.instance()
+        choices: list[tuple[str, ClipboardReaderPlugin]] = []
+        for typ, reader in _store.iter_readers(data, min_priority=-float("inf")):
+            if reader.plugin:
+                desc = f"{typ} ({reader.plugin.module})"
+            else:
+                desc = typ
+            choices.append((desc, reader))
+
+        if reader := ui.exec_choose_one_dialog(
+            title="From Clipboard ...",
+            message="Select a plugin to read the clipboard data",
+            choices=choices,
+            how="palette",
+        ):
+            model = reader.read(data)
+            model.title = "Clipboard"
+            return model
     raise Cancelled
 
 
@@ -423,6 +442,28 @@ def quit_main_window(ui: MainWindow) -> None:
 
 
 @ACTIONS.append_from_fn(
+    id="restart",
+    title="Restart Application",
+    recording=False,
+)
+def restart_main_window(ui: MainWindow) -> None:
+    """Restart the application."""
+    import subprocess
+
+    socket = ui.socket_info
+    args = [
+        "himena",
+        ui.app_profile.name,
+        "--port",
+        str(socket.port),
+        "--host",
+        socket.host,
+    ]
+    subprocess.Popen(args, start_new_session=True)
+    ui.close()
+
+
+@ACTIONS.append_from_fn(
     id="copy-screenshot",
     title="Copy Screenshot of Entire Main Window",
     menus=[{"id": MenuId.FILE_SCREENSHOT, "group": COPY_SCR_SHOT}],
@@ -469,6 +510,13 @@ def copy_screenshot_window(ui: MainWindow) -> ClipboardDataModel:
 )
 def show_setting_dialog(ui: MainWindow):
     """Open a dialog to edit the application profile."""
+    from himena._utils import is_web_backend
+
+    if is_web_backend(ui._backend_main_window):
+        from himena.web.settings import show_settings_dialog
+
+        show_settings_dialog(ui)
+        return None
     from himena.qt.settings import QSettingsDialog
 
     return QSettingsDialog(ui).exec()

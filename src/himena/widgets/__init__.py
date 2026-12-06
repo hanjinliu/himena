@@ -4,17 +4,19 @@ from himena.widgets._wrapper import SubWindow, ParametricWindow, DockWidget
 from himena.widgets._initialize import (
     current_instance,
     set_current_instance,
-    remove_instance,
+    cleanup_instance,
     init_application,
 )
 from himena.widgets._functions import (
     set_status_tip,
     show_tooltip,
+    show_notification,
     get_clipboard,
     set_clipboard,
-    notify,
     append_result,
 )
+
+notify = show_notification  # backward compatibility
 
 __all__ = [
     # widgets
@@ -27,7 +29,7 @@ __all__ = [
     # functions
     "current_instance",
     "set_current_instance",
-    "remove_instance",
+    "cleanup_instance",
     "init_application",
     "set_status_tip",
     "show_tooltip",

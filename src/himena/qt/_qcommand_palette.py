@@ -17,7 +17,172 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-class QCommandPalette(QtW.QWidget):
+class QCommandPaletteBase(QtW.QFrame):
+    palette_hidden = Signal()  # emitted when the palette is hidden
+
+    def __init__(
+        self,
+        parent: QtW.QWidget | None = None,
+        formatter: Callable[[Action], str] = lambda x: x.title,
+        placeholder: str = "Search commands by name ...",
+    ):
+        super().__init__(parent)
+        self._need_initialize = True
+        self._need_update = False  # needs update before showing the palette
+
+        # Add shadow effect
+        shadow = QtW.QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(20)
+        shadow.setXOffset(0)
+        shadow.setYOffset(5)
+        shadow.setColor(QtGui.QColor(0, 0, 0, 100))
+        self.setGraphicsEffect(shadow)
+
+        self._line = QCommandLineEdit()
+        self._line.setPlaceholderText(placeholder)
+        self._list = self._create_command_list(formatter)
+        _layout = QtW.QVBoxLayout(self)
+        _layout.addWidget(self._line)
+        _layout.addWidget(self._list)
+        self._layout = _layout
+
+        font = self.font()
+        font.setPointSize(12)
+        self.setFont(font)
+        self._line.setFont(font)
+        font = self._list.font()
+        font.setPointSize(11)
+        self._list.setFont(font)
+        self.hide()
+
+        self._line.textChanged.connect(self._on_text_changed)
+        self._line.editingFinished.connect(self.hide)
+        self._list.exec_requested.connect(self._on_command_exec_requested)
+
+    def _create_command_list(
+        self,
+        formatter: Callable[[Action], str],
+    ) -> QCommandListBase:
+        """Create the command list widget."""
+        return QCommandList(formatter)
+
+    def _initialize_commands(self) -> None:
+        """Initialize the command list. Should be called before showing the palette."""
+
+    def _update_contents(self) -> None:
+        """Update the command list based on the current app model."""
+
+    def _on_command_exec_requested(self, cmd: CommandRule) -> None:
+        """Handle the request to execute a command."""
+        raise NotImplementedError
+
+    def extend_command(self, list_of_commands: Iterable[CommandRule]) -> None:
+        self._list.extend_command(list_of_commands)
+
+    def _on_text_changed(self, text: str) -> None:
+        self._list.update_for_text(text)
+
+    def focusOutEvent(self, a0: QtGui.QFocusEvent | None) -> None:
+        """Hide the palette when focus is lost."""
+        self.hide()
+        return super().focusOutEvent(a0)
+
+    def hide(self) -> None:
+        super().hide()
+        self.palette_hidden.emit()
+
+    def update_context(self, parent: QMainWindow) -> None:
+        """Update the context of the palette."""
+        self._list._app_model_context = parent._himena_main_window._ctx_keys.dict()
+
+    def show(self) -> None:
+        if self._need_initialize:
+            self._initialize_commands()
+            self._need_initialize = False
+        if self._need_update:
+            self._update_contents()
+            self._need_update = False
+
+        self._line.setText("")
+        self._list.update_for_text("")
+        super().show()
+        if parent := self.parentWidget():
+            list_size = self._list.sizeHint()
+            parent_rect = parent.rect()
+            w = min(int(parent_rect.width() * 0.8), list_size.width())
+            topleft = parent.rect().topLeft()
+            topleft.setX(int(topleft.x() + (parent_rect.width() - w) / 2))
+            topleft.setY(int(topleft.y() + 3))
+            self.move(topleft)
+            self.resize(w, list_size.height() + self._additional_height())
+        self.raise_()
+        self._line.setFocus()
+
+    def _additional_height(self) -> int:
+        return 48
+
+
+class QCommandPaletteDialog(QCommandPaletteBase):
+    def __init__(self, parent: QtW.QWidget | None = None):
+        super().__init__(parent, placeholder="Choose one ...")
+        self._title_label = QtW.QLabel()
+        self._layout.insertWidget(0, self._title_label)
+        self._response: Any | None = None
+        self._choice_map: dict[str, Any] = {}
+        self._default_text = ""
+
+    def set_title_message(self, title: str, message: str) -> None:
+        if title.strip():
+            self._title_label.setText(f"<b>{title}</b>")
+            self._title_label.show()
+        else:
+            self._title_label.hide()
+        self._line.setPlaceholderText(message)
+
+    def set_choices(self, choices: list[tuple[str, Any]]):
+        self._choice_map = dict(choices)
+        commands = [CommandRule(id=txt, title=txt) for txt in self._choice_map.keys()]
+        self._list.all_commands.clear()
+        self.extend_command(commands)
+
+    def set_default(self, default: str) -> None:
+        """Set the default input text."""
+        self._default_text = default
+
+    def _on_command_exec_requested(self, cmd: CommandRule) -> None:
+        self._response = self._choice_map.get(cmd.id)
+        self.hide()
+
+    def _create_command_list(self, formatter: Callable[[Action], str]):
+        return QMatchableChoicesList(formatter)
+
+    def exec(self) -> Any | None:
+        """Show the palette and return the chosen response."""
+        self._response = None
+        self.show()
+        loop = QtCore.QEventLoop()
+        self.palette_hidden.connect(loop.quit)
+        self._line.setText(self._default_text)
+        self._line.selectAll()
+        loop.exec()
+        return self._response
+
+    def _additional_height(self) -> int:
+        if self._title_label.isHidden():
+            return 48
+        return 72
+
+
+class QUserStringInputDialog(QCommandPaletteDialog):
+    def _create_command_list(self, formatter: Callable[[Action], str]):
+        return QChoicesList(formatter)
+
+    def get_results(self) -> tuple[str, Any | None]:
+        """Return the user input response."""
+        return self._line.text(), self._response
+
+
+class QCommandPalette(QCommandPaletteBase):
     """A Qt command palette widget."""
 
     def __init__(
@@ -29,34 +194,13 @@ class QCommandPalette(QtW.QWidget):
         formatter: Callable[[Action], str] = lambda x: x.title,
         placeholder: str = "Search commands by name ...",
     ):
-        super().__init__(parent)
+        super().__init__(parent, formatter, placeholder)
 
-        self._line = QCommandLineEdit()
-        self._line.setPlaceholderText(placeholder)
-        self._list = QCommandList(self, formatter)
-        _layout = QtW.QVBoxLayout(self)
-        _layout.addWidget(self._line)
-        _layout.addWidget(self._list)
-        self.setLayout(_layout)
-
-        self._line.textChanged.connect(self._on_text_changed)
-        self._list.commandClicked.connect(self._on_command_clicked)
-        self._line.editingFinished.connect(self.hide)
-        font = self.font()
-        font.setPointSize(14)
-        self.setFont(font)
-        self._line.setFont(font)
-        font = self._list.font()
-        font.setPointSize(11)
-        self._list.setFont(font)
-        self.hide()
         self._menu_id = menu_id or app.menus.COMMAND_PALETTE_ID
         self._exclude = set(exclude)
-        self._command_initialized = False
 
         app.menus.menus_changed.connect(self._on_app_menus_changed)
         self._model_app = app
-        self._need_update = False  # needs update before showing the palette
 
     def _initialize_commands(self) -> None:
         app = self._model_app
@@ -67,26 +211,11 @@ class QCommandPalette(QtW.QWidget):
         except KeyError:
             pass
         _LOGGER.info("Command palette initialized.")
-        self._command_initialized = True
 
-    def sizeHint(self) -> QtCore.QSize:
-        return QtCore.QSize(600, 400)
-
-    def extend_command(self, list_of_commands: Iterable[CommandRule]) -> None:
-        self._list.extend_command(list_of_commands)
-        return
-
-    def _on_text_changed(self, text: str) -> None:
-        self._list.update_for_text(text)
-        return
-
-    def _on_command_clicked(self, index: int) -> None:
-        index_widget = self._list.widget_at(index)
-        if index_widget.disabled():
-            return
-        self._list.execute(index)
+    def _on_command_exec_requested(self, cmd: CommandRule) -> None:
+        app = self._model_app
+        app.commands.execute_command(cmd.id).result()
         self.hide()
-        return
 
     def _on_app_menus_changed(self, changed_menus: set[str]) -> None:
         """Connected to app_model.menus.menus_changed."""
@@ -95,6 +224,7 @@ class QCommandPalette(QtW.QWidget):
         self._need_update = True
 
     def _update_contents(self) -> None:
+        """Update widget based on the current state of the app model."""
         app = self._model_app
         all_cmds_set = set(self._list.all_commands)
         try:
@@ -114,53 +244,14 @@ class QCommandPalette(QtW.QWidget):
         for elem in palette_menu_commands:
             if elem in added:
                 self._list.all_commands.append(elem)
-        return
-
-    def focusOutEvent(self, a0: QtGui.QFocusEvent | None) -> None:
-        """Hide the palette when focus is lost."""
-        self.hide()
-        return super().focusOutEvent(a0)
-
-    def update_context(self, parent: QMainWindow) -> None:
-        """Update the context of the palette."""
-        self._list._app_model_context = parent._himena_main_window._ctx_keys.dict()
-        return
-
-    def show(self) -> None:
-        if not self._command_initialized:
-            self._initialize_commands()
-        if self._need_update:
-            self._update_contents()
-            self._need_update = False
-
-        self._line.setText("")
-        self._list.update_for_text("")
-        super().show()
-        if parent := self.parentWidget():
-            parent_rect = parent.rect()
-            self_size = self.sizeHint()
-            w = min(int(parent_rect.width() * 0.8), self_size.width())
-            topleft = parent.rect().topLeft()
-            topleft.setX(int(topleft.x() + (parent_rect.width() - w) / 2))
-            topleft.setY(int(topleft.y() + 3))
-            self.move(topleft)
-            self.resize(w, self_size.height())
-
-        self.raise_()
-        self._line.setFocus()
-        return
-
-    def text(self) -> str:
-        """Return the text in the line edit."""
-        return self._line.text()
 
 
 class QCommandLineEdit(QtW.QLineEdit):
     """The line edit used in command palette widget."""
 
-    def commandPalette(self) -> QCommandPalette:
+    def commandPalette(self) -> QCommandPaletteBase:
         """The parent command palette widget."""
-        return cast(QCommandPalette, self.parent())
+        return cast(QCommandPaletteBase, self.parent())
 
     def event(self, e: QtCore.QEvent | None) -> bool:
         if e is None or e.type() != QtCore.QEvent.Type.KeyPress:
@@ -170,29 +261,29 @@ class QCommandLineEdit(QtW.QLineEdit):
             Qt.KeyboardModifier.NoModifier,
             Qt.KeyboardModifier.KeypadModifier,
         ):
-            key = e.key()
-            if key == Qt.Key.Key_Escape:
-                self.commandPalette().hide()
-                return True
-            if key == Qt.Key.Key_Return:
-                palette = self.commandPalette()
-                if palette._list.can_execute():
-                    self.commandPalette().hide()
-                    self.commandPalette()._list.execute()
+            palette = self.commandPalette()
+            list_widget = palette._list
+            match e.key():
+                case Qt.Key.Key_Escape:
+                    palette.hide()
                     return True
-                return False
-            if key == Qt.Key.Key_Up:
-                self.commandPalette()._list.move_selection(-1)
-                return True
-            if key == Qt.Key.Key_PageUp:
-                self.commandPalette()._list.move_selection(-10)
-                return True
-            if key == Qt.Key.Key_Down:
-                self.commandPalette()._list.move_selection(1)
-                return True
-            if key == Qt.Key.Key_PageDown:
-                self.commandPalette()._list.move_selection(10)
-                return True
+                case Qt.Key.Key_Return:
+                    if list_widget.can_execute():
+                        list_widget.execute()
+                        return True
+                    return False
+                case Qt.Key.Key_Up:
+                    list_widget.move_selection(-1)
+                    return True
+                case Qt.Key.Key_PageUp:
+                    list_widget.move_selection(-10)
+                    return True
+                case Qt.Key.Key_Down:
+                    list_widget.move_selection(1)
+                    return True
+                case Qt.Key.Key_PageDown:
+                    list_widget.move_selection(10)
+                    return True
         return super().event(e)
 
 
@@ -207,21 +298,24 @@ def colored(text: str, color: str) -> str:
 
 
 _QCOMMAND_PALETTE_FLAGS = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+_QSIZE_PER_ITEM = QtCore.QSize(200, 24)
 
 
 class QCommandMatchModel(QtCore.QAbstractListModel):
     """A list model for the command palette."""
 
-    def __init__(self, parent: QtW.QWidget | None = None):
+    def __init__(self, parent: QtW.QWidget | None = None, max_matches: int = 80):
         super().__init__(parent)
-        self._max_matches = 80
+        self._max_matches = max_matches
 
-    def rowCount(self, parent: QtCore.QModelIndex | None = None) -> int:
+    def rowCount(self, parent: QtCore.QModelIndex = None) -> int:
         return self._max_matches
 
     def data(self, index: QtCore.QModelIndex, role: int = 0) -> Any:
         """Don't show any data. Texts are rendered by the item widget."""
-        return QtCore.QVariant()
+        if role == Qt.ItemDataRole.SizeHintRole:
+            return _QSIZE_PER_ITEM
+        return None
 
     def flags(self, index: QtCore.QModelIndex) -> Qt.ItemFlag:
         return _QCOMMAND_PALETTE_FLAGS
@@ -298,19 +392,14 @@ class QCommandLabel(QtW.QLabel):
             text = self.command_text()
             self.setText(colored(text, self.DISABLED_COLOR))
         self._disabled = disabled
-        return
 
 
-class QCommandList(QtW.QListView):
-    commandClicked = Signal(int)  # one of the items is clicked
+class QCommandListBase(QtW.QListView):
+    exec_requested = Signal(CommandRule)  # request to execute the command
 
-    def __init__(
-        self,
-        palette: QCommandPalette,
-        formatter: Callable[[Action], str],
-    ) -> None:
+    def __init__(self, formatter: Callable[[Action], str]):
         super().__init__()
-        self._qpalette = palette
+        self.setMinimumHeight(10)
         self._commands = []
         self._formatter = formatter
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -336,16 +425,23 @@ class QCommandList(QtW.QListView):
 
     def _on_clicked(self, index: QtCore.QModelIndex) -> None:
         if index.isValid():
-            self.commandClicked.emit(index.row())
-            return
+            row = index.row()
+            index_widget = self.widget_at(row)
+            if index_widget is None or index_widget.disabled():
+                return
+            self.execute(row)
 
     def move_selection(self, dx: int) -> None:
         """Move selection by dx, dx can be negative or positive."""
-        self._selected_index += dx
-        self._selected_index = max(0, self._selected_index)
-        self._selected_index = min(self._current_max_index - 1, self._selected_index)
+        if dx < 0 and self._selected_index == 0:
+            self._selected_index = self._current_max_index - 1
+        elif dx > 0 and self._selected_index == self._current_max_index - 1:
+            self._selected_index = 0
+        else:
+            self._selected_index = min(
+                max(0, self._selected_index + dx), self._current_max_index - 1
+            )
         self.update_selection()
-        return
 
     def update_selection(self) -> None:
         """Update the widget selection state based on the selected index."""
@@ -354,7 +450,6 @@ class QCommandList(QtW.QListView):
             model.setCurrentIndex(
                 index, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect
             )
-        return
 
     @property
     def all_commands(self) -> list[CommandRule]:
@@ -363,43 +458,22 @@ class QCommandList(QtW.QListView):
     def extend_command(self, commands: Iterable[Action]) -> None:
         """Extend the list of commands."""
         self.all_commands.extend(commands)
-        return
 
     def command_at(self, index: int) -> CommandRule | None:
-        i = index - self._index_offset
-        index_widget = self.widget_at(i)
-        if index_widget is None:
-            return None
-        return index_widget.command()
-
-    def iter_widgets(self) -> Iterator[QCommandLabel]:
-        """Iterate over all the index widgets."""
-        yield from self._label_widgets
-
-    def iter_command(self) -> Iterator[CommandRule]:
-        """Iterate over all the commands registered to this command list widget."""
-        for i in range(self.model().rowCount()):
-            if not self.isRowHidden(i):
-                command = self.command_at(i)
-                if command is not None:
-                    yield command
+        if index_widget := self.widget_at(index - self._index_offset):
+            return index_widget.command()
 
     def execute(self, index: int | None = None) -> None:
         """Execute the currently selected command."""
+        if self._current_max_index == 0:
+            return
         if index is None:
             index = self._selected_index
-        command = self.command_at(index)
-        if command is None:
-            return
-        self._exec_action(command)
-        # move to the top
-        self.all_commands.remove(command)
-        self.all_commands.insert(0, command)
-        return
-
-    def _exec_action(self, action: CommandRule):
-        app = self._qpalette._model_app
-        return app.commands.execute_command(action.id).result()
+        if (command := self.command_at(index)) is not None:
+            self.exec_requested.emit(command)
+            # move to the top
+            self.all_commands.remove(command)
+            self.all_commands.insert(0, command)
 
     def can_execute(self) -> bool:
         """Return true if the command can be executed."""
@@ -410,9 +484,36 @@ class QCommandList(QtW.QListView):
         return _enabled(command, self._app_model_context)
 
     def widget_at(self, index: int) -> QCommandLabel | None:
+        """Return the label widget at the given index."""
         i = index - self._index_offset
         return self.indexWidget(self.model().index(i))
 
+    def update_for_text(self, input_text: str) -> None:
+        """Update the list to match the input text."""
+        self._selected_index = 0
+        row = 0
+        for row, action in enumerate(self.all_commands):
+            self.setRowHidden(row, False)
+            lw = self.widget_at(row)
+            if lw is None:
+                self._current_max_index = row
+                break
+            lw.set_command(action, self._formatter(action))
+            lw.set_disabled(False)
+            row = row + 1
+        self._current_max_index = row
+        self.update_selection()
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(0, 0)
+
+    if TYPE_CHECKING:
+
+        def model(self) -> QCommandMatchModel: ...
+        def indexWidget(self, index: QtCore.QModelIndex) -> QCommandLabel | None: ...
+
+
+class QCommandList(QCommandListBase):
     def update_for_text(self, input_text: str) -> None:
         """Update the list to match the input text."""
         self._selected_index = 0
@@ -441,7 +542,6 @@ class QCommandList(QtW.QListView):
             for r in range(row, max_matches):
                 self.setRowHidden(r, True)
         self.update_selection()
-        return
 
     def iter_top_hits(self, input_text: str) -> Iterator[CommandRule]:
         """Iterate over the top hits for the input text"""
@@ -456,10 +556,20 @@ class QCommandList(QtW.QListView):
         for _, command in commands:
             yield command
 
-    if TYPE_CHECKING:
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(600, 360)
 
-        def model(self) -> QCommandMatchModel: ...
-        def indexWidget(self, index: QtCore.QModelIndex) -> QCommandLabel | None: ...
+
+class QMatchableChoicesList(QCommandList):
+    def sizeHint(self) -> QtCore.QSize:
+        height = len(self.all_commands) * _QSIZE_PER_ITEM.height() + 10
+        return QtCore.QSize(600, min(height, 400))
+
+
+class QChoicesList(QCommandListBase):
+    def sizeHint(self) -> QtCore.QSize:
+        height = len(self.all_commands) * _QSIZE_PER_ITEM.height() + 10
+        return QtCore.QSize(600, min(height, 400))
 
 
 def _enabled(action: CommandRule, context: Mapping[str, Any]) -> bool:

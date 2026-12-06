@@ -4,7 +4,7 @@ import os
 from himena.plugins import register_widget_class
 from himena.consts import StandardType
 from himena.utils.misc import lru_cache
-from himena_builtins.qt.plot._config import MatplotlibCanvasConfigs
+from himena_builtins._mpl._config import MatplotlibCanvasConfigs
 
 BACKEND_HIMENA = "module://himena_builtins.qt.plot._canvas"
 

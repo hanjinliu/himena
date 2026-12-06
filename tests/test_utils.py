@@ -4,9 +4,9 @@ import warnings
 import numpy as np
 from numpy.testing import assert_equal
 from himena import create_model
-from himena.standards.model_meta import ArrayMeta, DataFrameMeta, DictMeta, TableMeta
+from himena.standards.model_meta import ArrayMeta, DataFrameMeta, TableMeta
 from himena.types import Size, WindowRect
-from himena.utils.misc import is_subtype
+from himena.utils.misc import is_subtype, ext_to_filter
 from himena.utils.table_selection import (
     auto_select,
     model_to_xy_arrays,
@@ -16,6 +16,7 @@ from himena.utils.table_selection import (
 from himena.utils.collections import OrderedSet, FrozenList, UndoRedoStack
 from himena.utils.ndobject import NDObjectCollection
 from himena.utils.window_rect import ResizeState
+from himena.plugins import plugin_data_dir
 import pytest
 
 def test_ordered_set():
@@ -43,6 +44,7 @@ def test_undo_redo_stack():
     stack.push(1)
     stack.push(2)
     stack.push(3)
+    repr(stack)
     assert len(stack._stack_undo) == 3
     assert len(stack._stack_redo) == 0
     stack.push(4)
@@ -117,10 +119,8 @@ def test_cli_args():
         assert cli.to_wsl_path(Path("C:/Program Files/")) == "/mnt/c/Program Files"
         assert cli.to_wsl_path(Path("D:/")) == "/mnt/d"
 
-        assert cli.wsl_to_local("/d/file.txt", Path("C:/Users/username/file.txt")) == ["wsl", "-e", "cp", "/d/file.txt", "/mnt/c/Users/username/file.txt"]
-        assert cli.wsl_to_local("/d/dir", Path("C:/Users/username/dir"), is_dir=True) == ["wsl", "-e", "cp", "-r", "/d/dir", "/mnt/c/Users/username"]
-        assert cli.local_to_wsl(Path("C:/Users/username/file.txt"), "/d/file.txt") == ["wsl", "-e", "cp", "/mnt/c/Users/username/file.txt", "/d/file.txt"]
-        assert cli.local_to_wsl(Path("C:/Users/username/dir"), "/d/dir", is_dir=True) == ["wsl", "-e", "cp", "-r", "/mnt/c/Users/username/dir", "/d"]
+        assert cli.to_windows_path_from_wsl("/d/file.txt", "Ubuntu") == Path("//wsl.localhost/Ubuntu/d/file.txt")
+        assert cli.to_windows_path_from_wsl("/mnt/c/Users/username", "Ubuntu") == Path("C:/Users/username")
 
     assert cli.local_to_remote("rsync", Path("C:/src"), "/dst") == ["rsync", "-a", "--progress", "C:/src", "/dst"]
     assert cli.local_to_remote("rsync", Path("C:/src"), "/dst", is_dir=True) == ["rsync", "-ar", "--progress", "C:/src", "/"]
@@ -243,6 +243,12 @@ def test_model_to_col_val_arrays():
 def test_resize(state: ResizeState):
     state.resize_widget(WindowRect(10, 20, 40, 33), (30, 38), Size(3, 3), Size(100, 100))
 
+
+def test_ext_filter():
+    assert ext_to_filter(".txt") == "*.txt"
+    assert ext_to_filter("") == "*"
+    assert ext_to_filter("txt") == "*.txt"
+
 def test_exception():
     from himena.exceptions import ExceptionHandler
 
@@ -277,3 +283,30 @@ def test_anchor():
         anchor.update_for_window_rect((600, 700), rect)
         d = anchor_to_dict(anchor)
         dict_to_anchor(d)
+
+def test_plugin_data_dir():
+    p = plugin_data_dir("mypugin")
+    assert p.exists()
+    assert p.is_dir()
+
+def test_standalone_app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from himena import profile
+
+    # keep the platform user data directory out of the real file system
+    monkeypatch.setattr(profile, "user_data_dir", lambda *_: str(tmp_path / "user"))
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+
+    # regular installation: no marker next to sys.prefix
+    monkeypatch.setattr(sys, "prefix", str(app_root / "python"))
+    assert not profile.is_standalone_app()
+    assert profile._default_user_data_dir() == tmp_path / "user"
+
+    # stand-alone bundle: "<app>/python" with the marker in "<app>"
+    (app_root / profile.STANDALONE_MARKER).write_text("marker")
+    assert profile.is_standalone_app()
+    expected = tmp_path / "user" / "himena-standalone"
+    assert profile._default_user_data_dir() == expected
+    with profile.patch_user_data_dir(profile._default_user_data_dir()):
+        assert profile.profile_dir() == expected / "profiles"
+        assert plugin_data_dir("myplugin") == expected / "plugins" / "myplugin"

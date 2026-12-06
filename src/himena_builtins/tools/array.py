@@ -93,7 +93,7 @@ def crop_array(model: WidgetDataModel) -> Parametric:
 )
 def crop_array_nd(win: SubWindow) -> Parametric:
     """Crop the array in nD."""
-    from himena.qt.magicgui import SliderRangeGetter
+    from himena.magicgui import SliderRangeGetter
 
     model = win.to_model()
     if model.is_subtype_of(StandardType.IMAGE):  # interpret as an image
@@ -437,7 +437,7 @@ def _safe_op(op, a, b, dtype):
             np.iinfo(dtype).max,
         ).astype(dtype)
     else:
-        return a + b
+        return op(a, b)
 
 
 def _broadcast_arrays(

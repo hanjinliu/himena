@@ -54,7 +54,9 @@ def _infer_separator(file_path: Path, encoding: str | None = None) -> str:
 def default_text_reader(file_path: Path) -> WidgetDataModel:
     """Read text file."""
     suffix = file_path.suffix.rstrip("~")
-    if suffix in (".html", ".htm"):
+    if suffix == ".py":
+        typ = StandardType.PYTHON
+    elif suffix in (".html", ".htm"):
         typ = StandardType.HTML
     elif suffix == ".json":
         typ = StandardType.JSON
@@ -235,6 +237,19 @@ def default_excel_reader(file_path: Path) -> WidgetDataModel:
     return WidgetDataModel(
         value=data,
         type=StandardType.EXCEL,
+        extension_default=file_path.suffix,
+    )
+
+
+def default_email_reader(file_path: Path) -> WidgetDataModel:
+    """Read email file."""
+    import email
+
+    with file_path.open("r") as f:
+        msg = email.message_from_file(f)
+    return WidgetDataModel(
+        value=msg,
+        type=StandardType.EMAIL,
         extension_default=file_path.suffix,
     )
 

@@ -7,7 +7,7 @@ import numpy as np
 if TYPE_CHECKING:
     from himena.types import WidgetDataModel
     from himena.widgets import SubWindow
-    from himena.qt.magicgui import SelectionEdit
+    from himena.magicgui import SelectionEdit
 
 # Single 2D selection in the form of ((row start, row stop), (col start, col stop))
 # We should avoid using slice because it is not serializable.
@@ -257,11 +257,11 @@ class TableValueParser:
             raise ValueError("The X values must be a 1D row vector.")
         arr = arr.ravel()
         try:
-            arr[:1].astype(np.float64)
+            as_f64(arr[:1])
         except ValueError:
-            label, arr_number = str(arr[0]), arr[1:].astype(np.float64)
+            label, arr_number = str(arr[0]), as_f64(arr[1:])
         else:
-            label, arr_number = None, arr.astype(np.float64)
+            label, arr_number = None, as_f64(arr)
         if same_size and arr_number.size != self.n_samples:
             raise ValueError("The number of X values must be the same as the Y values.")
         return NamedArray(label, arr_number)
@@ -289,7 +289,7 @@ TABLE_LIKE_TYPES = [
 
 
 def range_getter(
-    ref: SubWindow | str,
+    ref: SubWindow | str | Callable[[], WidgetDataModel],
 ) -> Callable[..., tuple[SelectionType, SelectionType]]:
     """The getter function for SelectionEdit"""
     from himena.standards.model_meta import TableMeta, ArrayMeta
@@ -305,6 +305,10 @@ def range_getter(
                 if child.name == ref:
                     model = child.value.to_model()
                     break
+            else:
+                raise ValueError(f"No such parameter named {ref!r}")
+        elif callable(ref):
+            model = ref()
         else:
             model = ref.to_model()
         if model.type not in TABLE_LIKE_TYPES:
@@ -322,7 +326,7 @@ def range_getter(
 
 
 def table_selection_gui_option(
-    ref: SubWindow | str,
+    ref: SubWindow | str | Callable[[], WidgetDataModel],
     default: SelectionType | None = None,
 ) -> dict:
     """GUI option used for a parameter of a single table selection.
@@ -337,7 +341,7 @@ def table_selection_gui_option(
     def inner_function(x: SelectionType | None): ...
     ```
 
-    If the table widget is to be  determined by another parameter named "table"
+    If the table widget is to be determined by another parameter named "table"
 
     ```python
     @configure_gui(
@@ -350,7 +354,7 @@ def table_selection_gui_option(
     For many cases, the default value can be nicely determined by the `auto_select()`
     function.
     """
-    from himena.qt.magicgui import SelectionEdit
+    from himena.magicgui import SelectionEdit
 
     return {"widget_type": SelectionEdit, "getter": range_getter(ref), "value": default}
 
@@ -405,12 +409,24 @@ def auto_select(model: WidgetDataModel, num: int) -> list[None | SelectionType]:
         return selections
     if ncols == 0:
         raise ValueError("The table must have at least one column.")
-    elif ncols < num:
+    if len(selections) == 1:
+        # if selection is (N, 2) and num == 2, assume that xy data is selected.
+        sel = selections[0]
+        (rstart, rend), (cstart, cend) = sel
+        if cend - cstart == num:
+            out = []
+            for i in range(cstart, cend):
+                out.append(((rstart, rend), (i, i + 1)))
+            return out
+
+    if ncols < num:
+        # just select from left to right as many as possible
         out = [None] * num
         for i in range(ncols):
             out[i + num - ncols] = ((0, None), (i, i + 1))
         return out
     else:
+        # just select from left to right
         return [((0, None), (i, i + 1)) for i in range(num)]
 
 
@@ -423,5 +439,6 @@ def _to_single_column_slice(val: SelectionType) -> int:
 
 def as_f64(arr: np.ndarray):
     if arr.dtype.kind == "T":
+        # string array, convert empty string to nan
         return np.where(arr == "", "nan", arr).astype(np.float64)
     return arr.astype(np.float64)

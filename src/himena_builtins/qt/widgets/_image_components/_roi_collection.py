@@ -251,7 +251,7 @@ class QRoiCollection(QSimpleRoiCollection):
 
     show_rois_changed = QtCore.Signal(bool)
     show_labels_changed = QtCore.Signal(bool)
-    roi_item_clicked = QtCore.Signal(tuple, _roi_items.QRoi)
+    roi_item_clicked = QtCore.Signal(tuple, object)  # indices, QRoi
     key_pressed = QtCore.Signal(QtGui.QKeyEvent)
     key_released = QtCore.Signal(QtGui.QKeyEvent)
 
@@ -325,7 +325,7 @@ class QRoiCollection(QSimpleRoiCollection):
 
         self.setToolTip("List of ROIs in the image")
 
-    def _roi_item_clicked(self, indices: tuple[int, ...], qroi: _roi_items.QRoi):
+    def _roi_item_clicked(self, indices: tuple[int, ...], qroi: _roi_items._QRoiBase):
         view = self._image_view_ref()
         if view is None:
             return
@@ -600,7 +600,7 @@ class QRoiListModel(QtCore.QAbstractListModel):
         elif role == Qt.ItemDataRole.ToolTipRole:
             r = index.row()
             if 0 <= r < len(self._col):
-                _indices = tuple(self._col._qroi_list.indices[r])
+                _indices = tuple(int(i) for i in self._col._qroi_list.indices[r])
                 _type = self._col._qroi_list[r]._roi_type()
                 if len(_indices) > 0:
                     return f"{_type.title()} ROI on slice {_indices}"

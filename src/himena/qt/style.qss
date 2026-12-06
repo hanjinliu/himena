@@ -37,6 +37,10 @@ QFrame:!enabled {
     border-color: #[foreground_dim];
 }
 
+QSizeGrip {
+    image: url(himena-icons:/sizegrip.svg);
+}
+
 /* QPushButton */
 
 QPushButton {
@@ -62,15 +66,19 @@ QPushButton:checked {
 QPushButton:disabled {
     background-color: #[background];
     color: #[foreground_dim];
-    border-radius: 2px;
-    padding: 4px;
-    border: 0px;
+    border: 1px solid #[background_dim];
+}
+
+QPushButton:disabled:checked {
+    background-color: #[highlight_dim];
+    color: #[foreground_dim];
 }
 
 QPushButton#profileButton {
     background-color: #[background];
     color:: #[foreground_dim];
     margin: 1px;
+    padding: 1px;
 }
 QPushButton#profileButton:hover {
     background-color: #[highlight_dim];
@@ -130,6 +138,23 @@ QComboBox {
     background-color: #[background];
     color: #[foreground];
     padding: 1px;
+    height: 18px;
+}
+
+QComboBox::drop-down:button {
+    image: url(himena-icons:/down.svg);
+    border-radius: 4px;
+    background-color: #[background];
+    width: 18px;
+    height: 18px;
+}
+
+QComboBox QAbstractItemView {
+    border: 1px solid #[foreground_dim];
+}
+
+QAbstractItemView:item {
+    height: 22px;
 }
 
 QSearchableComboBox {
@@ -371,6 +396,13 @@ QMenuBar::item:selected {
 
 QMenu {
     border: 1px solid gray;
+    border-radius: 6px;
+}
+
+QMenu:item {
+    spacing: 12px;
+    padding: 4px 8px;
+    border-radius: 6px;
 }
 
 QMenu::item:hover {
@@ -392,6 +424,8 @@ QStatusBar::item{
 
 QLabel {
     background-color: none;
+    selection-color: #[foreground];
+    selection-background-color: #[highlight_strong];
 }
 
 QLabel#indexLabel {
@@ -410,6 +444,11 @@ QLineEdit {
 
 QLineEdit:hover {
     border-bottom: 2px solid #[highlight_dim];
+}
+
+QLineEdit:disabled {
+    background-color: #[background];
+    border: 1px solid #[background_dim];
 }
 
 QKeySequenceEdit {
@@ -459,6 +498,7 @@ QToolTip {
     background-color: #[background];
     color: #[foreground];
     padding: 1px;
+    border: 1px solid gray;
     border-radius: 2px;
 }
 
@@ -562,7 +602,7 @@ QHeaderView:section:checked {
 }
 
 QTableView {
-    border: 1px solid gray;
+    border: 1px solid highlight_dim;
     background-color: #[background];
     color: #[foreground];
     gridline-color: #[foreground_dim];
@@ -645,14 +685,17 @@ QSubWindowTitleBar[isCurrent=true] {
     background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #[highlight_strong], stop:1 #[background_dim]);
 }
 
-QTitleBarToolButton:hover {
-    border: 1px solid #[highlight_dim];
-    border-radius: 3px;
-}
-
 QCommandLabel:hover {
     background-color: #[highlight_dim];
     color: #[foreground];
+}
+
+QCommandPalette {
+    border-radius: 10px;
+}
+
+QPopupView {
+    border-radius: 10px;
 }
 
 QClickableLabel {
@@ -665,14 +708,23 @@ QToggleSwitch {
     qproperty-handleColor: #[background_dim];
 }
 
+QTitleBarToolButton:hover {
+    border: 1px solid #[highlight_dim];
+    border-radius: 3px;
+}
+
 QTitleBarToolButton {
     background-color: transparent;
 }
 
-QDockWidgetTitleFrame {
+QWidgetTitleBarFrame {
     border: 0px;
     border-bottom: 1px solid #[foreground_dim];
     background-color: none;
+}
+
+QDockWidget {
+    qproperty-borderColor: #[foreground_dim];
 }
 
 QCloseTabToolButton {
@@ -706,6 +758,12 @@ QToolButton#QCommandHistory-RunButton:hover {
     background-color: transparent;
     margin: 0px;
     padding: 1px;
+}
+
+QComboButton {
+    margin: 0px;
+    padding: 0px;
+    border-radius: 0px;
 }
 
 NavigationToolbar2QT {
@@ -753,4 +811,37 @@ QLabel#HimenaToolTip {
     color: #[foreground];
     border: 1px solid #[background_dim];
     padding: 2px;
+}
+
+QToggleButtonGroup {
+    background-color: #[background_dim];
+    border-radius: 4px;
+}
+
+QToggleButtonGroup:disabled {
+    border: 1px solid #[background_dim];
+}
+
+QCheckableButton {
+    background-color: #[background_dim];
+    color: #[foreground];
+    border-radius: 4px;
+    padding: 2px;
+    border: 0px;
+}
+
+QCheckableButton:disabled {
+    border: 0px;
+}
+
+QLabel#TitleBarTitleLabel {
+    color: #[highlight_strong];
+}
+
+QChoicesDialog {
+    border: 3px solid #[highlight_dim];
+}
+
+QPopupView {
+    border: 2px solid #[highlight_strong];
 }

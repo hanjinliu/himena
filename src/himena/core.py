@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from himena.widgets import MainWindow
     from himena.standards.model_meta import ImageChannel, DimAxis
     from himena.standards.roi import RoiModel, RoiListModel
+    from himena.plugins.install import PluginInstallResult
 
 _LOGGER = getLogger(__name__)
 _T = TypeVar("_T")
@@ -22,10 +23,31 @@ def new_window(
     profile: str | AppProfile | None = None,
     *,
     plugins: Sequence[str] | None = None,
-    backend: str = "qt",
-    app_attributes: dict[str, Any] = {},
+    backend: str | None = None,
 ) -> MainWindow:
-    """Create a new window with the specified profile and additional plugins."""
+    """Create a new window with the specified profile and additional plugins.
+
+    The GUI backend ("qt" or "web") is the one of the profile, unless `backend` is
+    given.
+    """
+    main_window, results = _new_window_impl(
+        profile=profile,
+        plugins=plugins,
+        backend=backend,
+    )
+    # call plugin startup functions
+    for result in results:
+        result.call_startup(main_window)
+    return main_window
+
+
+def _new_window_impl(
+    profile: str | AppProfile | None = None,
+    *,
+    plugins: Sequence[str] | None = None,
+    backend: str | None = None,
+    app_attributes: dict[str, Any] = {},
+) -> tuple[MainWindow, list[PluginInstallResult]]:
     from himena._app_model import get_model_app
     from himena.widgets._initialize import init_application
     from himena.plugins.install import (
@@ -45,18 +67,22 @@ def new_window(
         app_prof = load_app_profile("default", create_default=True)
     else:
         raise TypeError("`profile` must be a str or an AppProfile object.")
+    if backend is None:
+        backend = app_prof.backend
     model_app = get_model_app(app_prof.name)
     model_app.attributes.update(dict(app_attributes))
     plugins = [p for p in plugins if p not in app_prof.plugins]  # filter duplicates
     plugins = app_prof.plugins + plugins
     _init_backend(backend)
+    plugins = _plugins_for_backend(plugins, backend)
     install_default_configs()
-    results = install_plugins(model_app, plugins)
+    results = install_plugins(model_app, plugins, backend=backend)
 
     # create the main window
     init_application(model_app)
     override_keybindings(model_app, app_prof)
     main_window = _get_main_window(backend, model_app, theme=app_prof.theme)
+    main_window._plugin_install_results = results
 
     # execute startup commands (don't raise exceptions, just log them)
     exceptions: list[tuple[str, dict, Exception]] = []
@@ -70,16 +96,35 @@ def new_window(
         for cmd, kwargs, exc in exceptions:
             _LOGGER.error("  %r (parameters=%r): %s", cmd, kwargs, exc)
 
-    # call plugin startup functions
-    for result in results:
-        result.call_startup(main_window)
-    return main_window
+    return main_window, results
 
 
 def _init_backend(backend: str):
     # This function needed for proper import time calculation
-    if backend == "qt":
-        import himena.qt  # noqa: F401
+    match backend.split(".")[0]:
+        case "qt":
+            import himena.qt  # noqa: F401
+        case "web":
+            import himena.web  # noqa: F401
+
+
+def _plugins_for_backend(plugins: list[str], backend: str) -> list[str]:
+    """Filter the plugin list for the backend.
+
+    Plugins with implementations for each backend (such as
+    "himena_builtins.widget_impl.text") are resolved when they are installed. For the
+    web backend, the plugins that are written only for Qt (modules in a "qt" package,
+    such as "my_plugin.qt.widgets") are skipped.
+    """
+    if backend.split(".")[0] != "web":
+        return plugins
+    out: list[str] = []
+    for name in plugins:
+        if not name.endswith(".py") and ".qt." in f".{name}.":
+            _LOGGER.info("Plugin %r is skipped in the web backend.", name)
+            continue
+        out.append(name)
+    return list(dict.fromkeys(out))
 
 
 def create_model(
@@ -295,6 +340,10 @@ def _get_main_window(backend: str, *args, **kwargs) -> MainWindow:
         from himena.qt import MainWindowQt
 
         return MainWindowQt(*args, **kwargs)
+    elif backend.split(".")[0] == "web":
+        from himena.web import MainWindowWeb
+
+        return MainWindowWeb(*args, **kwargs, backend=backend)
     elif backend == "mock":
         from himena.mock import MainWindowMock
 

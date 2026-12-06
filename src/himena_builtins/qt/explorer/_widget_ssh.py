@@ -76,7 +76,7 @@ class QSSHRemoteExplorerWidget(QBaseRemoteExplorerWidget):
         self._up_one_btn.setFixedWidth(20)
         self._up_one_btn.setToolTip("Up one directory")
         self._refresh_btn = QtW.QToolButton()
-        self._refresh_btn.setToolTip("Refresh current directory")
+        self._refresh_btn.setToolTip("Refresh current directory (F5)")
 
         self._conn_btn = QtW.QPushButton("Connect")
         self._conn_btn.setFixedWidth(60)
@@ -188,16 +188,11 @@ class QSSHRemoteExplorerWidget(QBaseRemoteExplorerWidget):
             return ["wsl", "-e"] + args
         return args
 
-    def _make_reader_method_from_str(
-        self, line: str, is_dir: bool
-    ) -> RemoteReaderMethod:
-        """Create a RemoteReaderMethod from a string path."""
-        return RemoteReaderMethod.from_str(
-            line,
-            wsl=self._is_wsl_switch.isChecked(),
-            protocol=self._protocol_choice.currentText(),
-            force_directory=is_dir,
-        )
+    def _copy_to_local(self, src: Path, dst: Path, is_dir: bool) -> None:
+        self._make_reader_method(src, is_dir).run_command(dst)
+
+    def _path_to_mime_text(self, path: Path) -> str:
+        return f"{self._host_name()}:{path.as_posix()}"
 
     def update_configs(
         self,

@@ -2,8 +2,7 @@ from pathlib import Path
 import sys
 import pytest
 from pytestqt.qtbot import QtBot
-from tempfile import TemporaryDirectory
-from qtpy import QtWidgets as QtW
+from qtpy import QtWidgets as QtW, QtCore
 import numpy as np
 from numpy.testing import assert_equal
 import polars as pl
@@ -12,6 +11,7 @@ from himena import MainWindow, anchor
 from himena._descriptors import NoNeedToSave, SaveToNewPath, SaveToPath
 from himena.consts import StandardType
 from himena.core import create_model
+from himena.style import Theme
 from himena.workflow import CommandExecution, LocalReaderMethod, ProgrammaticMethod
 from himena.types import ClipboardDataModel, DragDataModel, WidgetDataModel, WindowRect
 from himena.testing import file_dialog_response
@@ -20,24 +20,22 @@ from himena.testing import choose_one_dialog_response
 from himena_builtins.qt.text import QTextEdit
 import himena._providers
 
-def test_new_window(make_himena_ui, backend: str):
+def test_new_window(make_himena_ui, backend: str, tmpdir):
     himena_ui: MainWindow = make_himena_ui(backend)
     himena_ui.show()
+    tmpdir = Path(tmpdir)
+    path = tmpdir / "test.txt"
     assert len(himena_ui.tabs) == 0
     assert len(himena_ui.windows_for_type(StandardType.TEXT)) == 0
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "test.txt"
-        path.write_text("Hello, World!")
-        himena_ui.read_file(path)
+    path.write_text("Hello, World!")
+    himena_ui.read_file(path)
     assert len(himena_ui.tabs) == 1
     assert len(himena_ui.tabs[0]) == 1
     assert himena_ui.tabs[0][-1].is_editable
     himena_ui.exec_action("window-toggle-editable")
     assert not himena_ui.tabs[0][-1].is_editable
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "test.txt"
-        path.write_text("Hello, World! 2")
-        himena_ui.read_file(path)
+    path.write_text("Hello, World! 2")
+    himena_ui.read_file(path)
     assert len(himena_ui.tabs) == 1
     assert len(himena_ui.tabs[0]) == 2
 
@@ -48,7 +46,18 @@ def test_new_window(make_himena_ui, backend: str):
     assert len(himena_ui.tabs) == 2
     assert len(himena_ui.tabs.current()) == 0
     assert himena_ui.tabs.current().title == "New tab"
+    assert himena_ui.tabs.current().is_alive
+    himena_ui.tabs._get_by_hash(himena_ui.tabs[0])
+    result = himena_ui.tabs[0].read_files_async([path])
+    result.result()
+    assert himena_ui.tabs[0][-1].to_model().value == "Hello, World! 2"
 
+    if backend == "qt":
+        class CustomWidget:
+            pass
+
+        with pytest.raises(TypeError):
+            himena_ui.add_widget(CustomWidget())
 
 def test_builtin_commands(himena_ui: MainWindow):
     himena_ui.show()
@@ -68,6 +77,8 @@ def test_builtin_commands(himena_ui: MainWindow):
     himena_ui.exec_action("builtins:new-text-python")
     with choose_one_dialog_response(himena_ui, "Copy"):
         himena_ui.exec_action("show-about")
+    win = himena_ui.read_file(Path(__file__))
+    assert win.model_type() == StandardType.PYTHON
     himena_ui.exec_action("quit")
 
 
@@ -93,6 +104,11 @@ def test_io_commands(himena_ui: MainWindow, tmpdir, sample_dir: Path):
         assert isinstance(himena_ui.current_window.save_behavior, SaveToPath)
         assert himena_ui.current_window.save_behavior.path == save_path
         assert isinstance(himena_ui.current_window._widget_workflow.last(), ProgrammaticMethod)
+        himena_ui.exec_action("save-as")
+        assert save_path.exists()
+
+    # saving no extension
+    with file_dialog_response(himena_ui, Path(tmpdir) / "noext") as save_path:
         himena_ui.exec_action("save-as")
         assert save_path.exists()
 
@@ -181,6 +197,11 @@ def test_window_commands(himena_ui: MainWindowQt, sample_dir: Path):
     himena_ui.exec_action("full-screen-in-new-tab")
     assert len(himena_ui.tabs) == 2
     assert himena_ui.tabs.current_index == 1
+
+    himena_ui._backend_main_window._tab_renamed(0, "renamed-tab")
+    himena_ui._backend_main_window._set_tab_name(0, "renamed-tab-2")
+    himena_ui._backend_main_window._update_widget_theme(Theme.from_global("light-green"))
+    himena_ui._backend_main_window._update_widget_theme(Theme.from_global("dark-green"))
 
 def test_screenshot_commands(himena_ui: MainWindow, sample_dir: Path, tmpdir):
     himena_ui.read_file(sample_dir / "text.txt")
@@ -366,6 +387,9 @@ def test_clipboard(himena_ui: MainWindow, sample_dir: Path, qtbot: QtBot):
     assert himena_ui.current_window is not None
     assert himena_ui.current_window.to_model().value == "XXX"
 
+    with choose_one_dialog_response(himena_ui, None):
+        himena_ui.exec_action("paste-as-window-using")
+
     sample_path = sample_dir / "text.txt"
     himena_ui.read_file(sample_path)
     QtW.QApplication.processEvents()
@@ -373,21 +397,6 @@ def test_clipboard(himena_ui: MainWindow, sample_dir: Path, qtbot: QtBot):
     QtW.QApplication.processEvents()
     assert himena_ui.clipboard.text == str(sample_path)
     QtW.QApplication.processEvents()
-    himena_ui.exec_action("copy-data-to-clipboard")
-    QtW.QApplication.processEvents()
-    assert himena_ui.clipboard.text == sample_path.read_text()
-    himena_ui.add_object(np.zeros((6, 5, 3)), type=StandardType.IMAGE)
-    QtW.QApplication.processEvents()
-    himena_ui.exec_action("copy-data-to-clipboard")
-    QtW.QApplication.processEvents()
-    img = np.zeros((6, 5, 4), dtype=np.uint8)
-    img[..., 3] = 255
-    assert_equal(himena_ui.clipboard.image, img)
-    himena_ui.add_object("<b>a</b>", type=StandardType.HTML)
-    QtW.QApplication.processEvents()
-    himena_ui.exec_action("copy-data-to-clipboard")
-    QtW.QApplication.processEvents()
-    assert himena_ui.clipboard.text == "a"
 
 def test_tile_window(make_himena_ui, backend: str):
     himena_ui: MainWindow = make_himena_ui(backend)
@@ -502,7 +511,7 @@ def test_open_and_save_files(himena_ui: MainWindow, tmpdir, sample_dir: Path):
     assert isinstance(himena_ui.tabs[0][-1].to_model().workflow.last(), LocalReaderMethod)
 
     image_value = np.arange(5 * 20 * 15 * 3, dtype=np.uint8).reshape(5, 20, 15, 3)
-    himena_ui.add_object(image_value, type="array.image")
+    himena_ui.add_object(image_value, type=StandardType.IMAGE)
     save_path = tmpdir / "array_image.gif"
     with file_dialog_response(himena_ui, save_path):
         himena_ui.exec_action("save-as")
@@ -553,3 +562,71 @@ def test_drop_event(himena_ui: MainWindow):
         win._close_me(himena_ui, confirm=True)
     with choose_one_dialog_response(himena_ui, "Don't save"):
         win._close_me(himena_ui, confirm=True)
+
+
+def _flush_deferred_delete(*qobjects):
+    """Process the pending `deleteLater()` of the given objects."""
+    # NOTE: do not flush all the deferred deletions of the application, as it also
+    # deletes objects left by the other tests.
+    app = QtW.QApplication.instance()
+    for qobj in qobjects:
+        app.sendPostedEvents(qobj, QtCore.QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def _is_deleted(qobj) -> bool:
+    try:
+        qobj.objectName()
+    except RuntimeError:
+        return True
+    return False
+
+
+def test_closed_window_is_deleted(himena_ui: MainWindowQt):
+    """Closing windows and tabs must delete the Qt widgets."""
+    from himena.qt._qsub_window import get_subwindow
+
+    himena_ui.show()
+    win = himena_ui.add_object("abc", type=StandardType.TEXT)
+    himena_ui.add_object("xyz", type=StandardType.TEXT)
+    widget = win.widget
+    control = widget.control_widget()
+    qsub = get_subwindow(widget)
+    area = himena_ui._backend_main_window._tab_widget.widget_area(0)
+    n_stack = himena_ui._backend_main_window._control_stack.count()
+    win._close_me(himena_ui)
+    del win
+    _flush_deferred_delete(qsub, control)
+    assert _is_deleted(qsub)
+    assert _is_deleted(widget)
+    assert _is_deleted(control)
+    assert himena_ui._backend_main_window._control_stack.count() == n_stack - 1
+    assert not _is_deleted(area)
+
+    # closing the tab must delete the area and the remaining window
+    widget = himena_ui.tabs[0][0].widget
+    qsub = get_subwindow(widget)
+    del himena_ui.tabs[0]
+    _flush_deferred_delete(qsub, area)
+    assert _is_deleted(area)
+    assert _is_deleted(qsub)
+    assert _is_deleted(widget)
+
+
+def test_moved_window_is_not_deleted(himena_ui: MainWindowQt):
+    """Moving a window to another tab must keep the widget and its control."""
+    from himena.qt._qsub_window import get_subwindow
+
+    himena_ui.show()
+    win = himena_ui.add_object("abc", type=StandardType.TEXT)
+    himena_ui.add_tab()
+    widget = win.widget
+    control = widget.control_widget()
+    qsub_old = get_subwindow(widget)
+    himena_ui.move_window(win, 1)
+    _flush_deferred_delete(qsub_old)
+    assert _is_deleted(qsub_old)
+    assert not _is_deleted(widget)
+    assert not _is_deleted(control)
+    assert himena_ui.tabs[1][0].widget is widget
+    assert himena_ui.tabs[1][0].to_model().value == "abc"

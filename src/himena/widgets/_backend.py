@@ -20,7 +20,9 @@ from himena.types import (
     WindowRect,
     BackendInstructions,
     WidgetClassTuple,
+    ChooseOneString,
 )
+from himena.widgets._wrapper import WidgetWrapper
 
 if TYPE_CHECKING:
     import numpy as np
@@ -98,8 +100,12 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
         If None is given, the control widget will be just hidden.
         """
 
-    def _remove_control_widget(self, widget: _W) -> None:
-        """Remove the control widget for the given sub window widget from the stack."""
+    def _remove_control_widget(self, widget: _W, delete: bool = True) -> None:
+        """Remove the control widget for the given sub window widget from the stack.
+
+        If `delete` is False, the control widget must be kept alive so that it can be
+        set again.
+        """
 
     def _window_state(self, widget: _W) -> WindowState:
         """The state (min, normal, etc.) of the window."""
@@ -178,9 +184,18 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
         title: str,
         message: str,
         choices: list[tuple[str, _T]],
-        how: Literal["buttons", "radiobuttons"] = "buttons",
+        how: ChooseOneString = "buttons",
     ) -> _T | None:
         """Request a choice dialog and return the clicked text."""
+
+    def _request_user_string_input_dialog(
+        self,
+        title: str,
+        message: str,
+        choices: list[tuple[str, _T]],
+        default: str = "",
+    ) -> tuple[str, _T | None]:
+        """Request a user string input dialog and return the user input and the choice."""
 
     def _show_command_palette(self, kind: str) -> None:
         """Show the command palette widget of the given kind."""
@@ -191,11 +206,12 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
     def _get_widget_list(self, i_tab: int) -> list[tuple[str, _W]]:
         """Get the list of widgets in the tab."""
 
-    def _del_widget_at(self, i_tab: int, i_window: int) -> None:
-        """Delete the `i_window`-th window in the `i_tab`-th tab."""
+    def _del_widget_at(self, i_tab: int, i_window: int, delete: bool = True) -> None:
+        """Delete the `i_window`-th window in the `i_tab`-th tab.
 
-    def _get_tab_name_list(self) -> list[str]:
-        """Get the list of tab names."""
+        If `delete` is False, the inner widget must be kept alive so that it can be
+        added again to another tab.
+        """
 
     def _del_tab_at(self, i_tab: int) -> None:
         """Delete the `i_tab`-th tab.
@@ -213,11 +229,14 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
         Return the backend widget.
         """
 
-    def set_widget_as_preview(self, widget: _W):
+    def set_widget_as_preview(self, widget: _W, is_preview: bool) -> None:
         """Set the widget state as the preview mode."""
 
     def add_tab(self, title: str) -> None:
         """Add a empty tab with the title."""
+
+    def _mark_tab_as_single_window_mode(self, i_tab: int) -> None:
+        """Mark the tab as single-window mode"""
 
     def add_dock_widget(
         self,
@@ -305,6 +324,14 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
     ) -> _W:
         """Convert a function signature to a widget that can run it."""
 
+    def _add_widget_to_dialog(
+        self,
+        widget: _W,
+        title: str,
+        message: str = "",
+    ) -> bool:
+        """Convert a parametric widget to a dialog widget, and return the response."""
+
     def _add_widget_to_parametric_window(
         self,
         wrapper: ParametricWindow[_W],
@@ -325,7 +352,13 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
     def _set_status_tip(self, tip: str, duration: float, behavior: str) -> None:
         """Set the status tip of the main window for a duration (sec)."""
 
-    def _show_notification(self, text: str, duration: float) -> None:
+    def _show_notification(
+        self,
+        text: str,
+        duration: float,
+        title: str,
+        callbacks: dict[str, Callable[[], None]],
+    ) -> None:
         """Show notification for a duration (sec)."""
 
     def _show_tooltip(self, text: str, duration: float) -> None:
@@ -349,8 +382,19 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
     def _add_job_progress(self, future: Future, desc: str, total: int = 0) -> None:
         """Add a job to the job stack."""
 
-    def _add_whats_this(self, text: str, style: Literal["plain", "markdown", "html"]):
+    def _add_whats_this(
+        self,
+        text: str,
+        style: Literal["plain", "markdown", "html"],
+        title: str = "",
+    ):
         """Add a what's this text to the main window."""
 
     def _append_result(self, item: dict[str, object]) -> None:
         """Append a new result to the result stack."""
+
+    def _keys_as_set(self) -> set[int]:
+        """Return the set of currently pressed key codes."""
+
+    def _add_popup(self, widget: _W, title: str, win: WidgetWrapper[_W] | None):
+        """Popup a widget as a overlay window."""

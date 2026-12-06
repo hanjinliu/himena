@@ -6,6 +6,7 @@ $ himena  # launch GUI with the default profile
 $ himena myprof  # launch GUI with the profile named "myprof"
 $ himena path/to/file.txt  # open the file with the default profile
 $ himena myprof path/to/file.txt  # open the file with the profile named "myprof"
+$ himena --new myweb[web]  # create a profile "myweb" that uses the web backend
 
 """
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from himena.profile import AppProfile
     from himena.widgets import MainWindow
     from io import TextIOWrapper
+    from himena.plugins.install import PluginInstallResult
 
 
 def _is_testing() -> bool:
@@ -31,14 +33,12 @@ def _is_testing() -> bool:
 
 
 def _main(args: HimenaCliNamespace):
+    if args.version:
+        return args.action_version()
     if args.remove:
-        from himena._cli.profiles import remove_profile
-
-        return remove_profile(args)
+        return args.action_remove()
     if args.new:
-        from himena._cli.profiles import new_profile
-
-        return new_profile(args)
+        return args.action_new()
 
     args.norm_profile_and_path()
 
@@ -76,6 +76,9 @@ def _main(args: HimenaCliNamespace):
             print(path.stem)
         return
 
+    if args.list_processes:
+        return args.action_list_processes()
+
     if args.get:
         from himena._cli.install import get_and_install
 
@@ -86,46 +89,88 @@ def _main(args: HimenaCliNamespace):
 
         return install_and_uninstall(args.install, args.uninstall, prof_name)
 
+    if args.quit:
+        return args.action_quit(prof_name, args.port)
+
     logging.basicConfig(level=args.log_level)
 
     # now it's ready to start the GUI
     app_prof = load_app_profile(prof_name, create_default=args.profile is None)
+    if app_prof.backend.split(".")[0] == "web":
+        try:
+            return _launch_web(app_prof, args)
+        except KeyboardInterrupt:
+            return print("Server stopped by user.")
     attrs = {
         "print_import_time": args.import_time,
         "host": args.host,
         "port": args.port,
     }
 
-    ui, lock = _send_or_create_window(app_prof, args.abs_path(), attrs)
+    ui, lock, results = _send_or_create_window(
+        app_prof, args.abs_path(), attrs, run=args.run
+    )
     if ui is not None:
+        ui.show(run=False)
+        # call plugin startup functions
+        for result in results:
+            result.call_startup(ui)
         ui.show(run=not _is_testing())
-        lock.close()
-        Path(lock.name).unlink(missing_ok=True)
+        if lock is not None:
+            lock.close()
+            Path(lock.name).unlink(missing_ok=True)
+
+
+def _launch_web(prof: "AppProfile", args: HimenaCliNamespace):
+    """Launch the web UI (inter-process communication is not supported yet)."""
+    from himena.core import _new_window_impl
+
+    attrs = {
+        "print_import_time": args.import_time,
+        "web_host": args.web_host,
+        "web_port": args.web_port,
+    }
+    ui, results = _new_window_impl(prof, backend=prof.backend, app_attributes=attrs)
+    if (path := args.abs_path()) is not None:
+        ui.read_file(path)
+    if args.run is not None:
+        ui.run_script(args.run)
+    ui.show(run=False)
+    for result in results:
+        result.call_startup(ui)
+    ui.show(run=not _is_testing())
 
 
 def _send_or_create_window(
     prof: "AppProfile",
     path: str | None = None,
     attrs: dict = {},
-) -> "tuple[MainWindow, TextIOWrapper] | None":
-    from himena.core import new_window
+    run: str | None = None,
+) -> "tuple[MainWindow | None, TextIOWrapper | None, list[PluginInstallResult]]":
+    from himena.core import _new_window_impl
 
-    if (lock := get_unique_lock_file(prof.name)) is None:
-        socket_info = SocketInfo.from_lock(prof.name)
-        if path:
+    port = int(attrs.get("port", 49200))
+    if (lock := get_unique_lock_file(prof.name, port)) is None:
+        if path or not lock_file_path(prof.name, port).exists():
             files = path.split(";")
         else:
-            files = []
+            attrs["port"] = -1
+            ui, results = _new_window_impl(prof, app_attributes=attrs)
+            return ui, None, results
+
+        socket_info = SocketInfo.from_lock(prof.name, port)
         succeeded = socket_info.send_to_window(prof.name, files)
         if succeeded:
-            return None, None
-        lock = lock_file_path(prof.name).open("w")
+            return None, None, []
+        lock = lock_file_path(prof.name, port).open("w")
 
-    ui = new_window(prof, app_attributes=attrs)
+    ui, results = _new_window_impl(prof, app_attributes=attrs)
     ui.socket_info.dump(lock)
     if path is not None:
         ui.read_file(path)
-    return ui, lock
+    if run is not None:
+        ui.run_script(run)
+    return ui, lock, results
 
 
 def main():
@@ -138,3 +183,7 @@ def main():
     from himena.widgets._initialize import cleanup
 
     cleanup()
+
+
+if __name__ == "__main__":
+    main()

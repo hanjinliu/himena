@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+from contextlib import suppress
 import logging
 import math
 from typing import Iterable
 import numpy as np
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 from qtpy.QtCore import Qt
-
 from himena.consts import DefaultFontFamily
 from himena.types import Size
 
 from ._base import QBaseGraphicsView, QBaseGraphicsScene
 from ._roi_items import (
+    _QRoiBase,
     QRoi,
     QRectangleRoi,
     ROI_MODES,
@@ -21,7 +22,7 @@ from ._handles import QHandleRect, RoiSelectionHandles
 from ._scale_bar import QScaleBarItem
 from himena_builtins.qt.widgets._image_components import _mouse_events as _me
 from himena.qt import ndarray_to_qimage
-from himena.widgets import show_tooltip, get_clipboard, set_clipboard
+from himena.widgets import show_tooltip, get_clipboard, set_clipboard, current_instance
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,11 +129,12 @@ class QRoiLabels(QtW.QGraphicsItem):
 
 
 class QImageGraphicsView(QBaseGraphicsView):
-    roi_added = QtCore.Signal(QRoi)
+    roi_added = QtCore.Signal(object)
     roi_removed = QtCore.Signal(int)
     """Emitted when a i-th ROI *in this slice* is removed from the view."""
     roi_visibility_changed = QtCore.Signal(bool)
     current_roi_updated = QtCore.Signal()
+    wheel_moved = QtCore.Signal(int)
     """Emitted when the current ROI is added, removed or edited."""
     mode_changed = QtCore.Signal(MouseMode)
     hovered = QtCore.Signal(QtCore.QPointF)
@@ -208,7 +210,15 @@ class QImageGraphicsView(QBaseGraphicsView):
         self.remove_current_item(reason="Ctrl+A")
         self.set_current_roi(QRectangleRoi(0, 0, nx, ny).withPen(self._roi_pen))
         self._selection_handles.connect_rect(self._current_roi_item)
-        return None
+
+    def iter_items_except_handles(
+        self, rect: QtCore.QRectF
+    ) -> Iterable[QtW.QGraphicsItem]:
+        """Iterate all items in the scene except handle items."""
+        scene = self.scene()
+        for item in scene.items() + scene.items(rect):
+            if not isinstance(item, QHandleRect):
+                yield item
 
     def _on_array_updated(self, idx: int, img: np.ndarray | None):
         if idx >= len(self._image_widgets):
@@ -311,6 +321,17 @@ class QImageGraphicsView(QBaseGraphicsView):
                 f"Mouse mode:<br>{mode_name}", duration=2, behavior="until_move"
             )
 
+    def _roi_moved_by_handle(self, roi: QRoi):
+        """Called when the current ROI is moved by handles.
+
+        This method is called either during drawing a ROI, or editing an existing ROI.
+        """
+        self.current_roi_updated.emit()
+        xscale = yscale = self._scale_bar_widget._scale
+        unit = self._scale_bar_widget._unit
+        desc = roi.short_description(xscale, yscale, unit)
+        show_tooltip(desc)
+
     def setSmoothing(self, enabled: bool):
         """Enable/disable image smoothing."""
         for im in self._image_widgets:
@@ -361,14 +382,8 @@ class QImageGraphicsView(QBaseGraphicsView):
         self._wheel_event(dy)
         return None  # NOTE: don't call super().wheelEvent(event)
 
-    def _wheel_event(self, dy: int):
-        factor = 1.1
-        if dy > 0:
-            zoom_factor = factor
-        else:
-            zoom_factor = 1 / factor
-        self.scale_and_update_handles(zoom_factor)
-        self._inform_scale()
+    def _wheel_event(self, dy):
+        return self.wheel_moved.emit(dy)
 
     def scale_and_update_handles(self, factor: float):
         """Scale the view and update the selection handle sizes."""
@@ -452,7 +467,7 @@ class QImageGraphicsView(QBaseGraphicsView):
         if item is not None:
             self._selection_handles.connect_roi(item)
             self._is_current_roi_item_not_registered = not is_registered_roi
-        if isinstance(item, QRoi):
+        if isinstance(item, _QRoiBase):
             self._current_roi_item = item
             self.current_roi_updated.emit()
             item.setVisible(True)
@@ -482,22 +497,22 @@ class QImageGraphicsView(QBaseGraphicsView):
     def keyPressEvent(self, event):
         _key = event.key()
         if event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            if _key == Qt.Key.Key_Up:
-                if item := self._current_roi_item:
-                    item.translate(0, -1)
-                    return
-            elif _key == Qt.Key.Key_Down:
-                if item := self._current_roi_item:
-                    item.translate(0, 1)
-                    return
-            elif _key == Qt.Key.Key_Left:
-                if item := self._current_roi_item:
-                    item.translate(-1, 0)
-                    return
-            elif _key == Qt.Key.Key_Right:
-                if item := self._current_roi_item:
-                    item.translate(1, 0)
-                    return
+            if _key == Qt.Key.Key_Up and (item := self._current_roi_item):
+                item.translate(0, -1)
+                return
+            elif _key == Qt.Key.Key_Down and (item := self._current_roi_item):
+                item.translate(0, 1)
+                return
+            elif _key == Qt.Key.Key_Left and (item := self._current_roi_item):
+                item.translate(-1, 0)
+                return
+            elif _key == Qt.Key.Key_Right and (item := self._current_roi_item):
+                item.translate(1, 0)
+                return
+            # The super-class keyPressEvent does not forward the arrow keys. For this
+            # widget, they should be forwarded.
+        if _key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right):
+            return QtW.QWidget.keyPressEvent(self, event)
         return super().keyPressEvent(event)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent):
@@ -512,6 +527,11 @@ class QImageGraphicsView(QBaseGraphicsView):
         else:
             if event.button() == Qt.MouseButton.MiddleButton:
                 self._set_pan_zoom_temporary()
+            else:
+                with suppress(Exception):
+                    ins = current_instance()
+                    if ins.keys.contains("Space"):
+                        self._set_pan_zoom_temporary()
             self._mouse_event_handler.pressed(event)
         return super().mousePressEvent(event)
 
@@ -542,6 +562,7 @@ class QImageGraphicsView(QBaseGraphicsView):
             if event.button() == Qt.MouseButton.MiddleButton:
                 self.set_mode(self._last_mode_before_key_hold)
             self._mouse_event_handler.released(event)
+        show_tooltip("")
         self.scene().setGrabSource(None)
         return super().mouseReleaseEvent(event)
 
@@ -594,7 +615,6 @@ class QImageGraphicsView(QBaseGraphicsView):
             else:
                 self.switch_mode(MouseMode.ROI_ELLIPSE)
         elif _key == Qt.Key.Key_P:
-            # switch similar modes in turn
             if shift:
                 self.switch_mode(MouseMode.ROI_POINTS)
             else:
@@ -618,6 +638,7 @@ class QImageGraphicsView(QBaseGraphicsView):
             self.remove_current_item(remove_from_list=True, reason="delete key")
         elif _key == Qt.Key.Key_V:
             self.set_show_rois(not self._is_rois_visible)
+        # arrow keys -> translate the view
 
     def standard_ctrl_key_press(self, key: Qt.Key):
         if key == Qt.Key.Key_A:
@@ -635,6 +656,10 @@ class QImageGraphicsView(QBaseGraphicsView):
             if self._current_roi_item is not None:
                 self._copy_current_roi()
                 self._paste_roi()
+        elif key == Qt.Key.Key_Up:
+            self._wheel_event(120)
+        elif key == Qt.Key.Key_Down:
+            self._wheel_event(-120)
 
     def _copy_current_roi(self):
         if self._current_roi_item is not None:
@@ -646,7 +671,7 @@ class QImageGraphicsView(QBaseGraphicsView):
     def _paste_roi(self) -> None:
         model = get_clipboard()
         item = model.internal_data
-        if not isinstance(item, QRoi):
+        if not isinstance(item, _QRoiBase):
             return
         sx, sy = self.transform().m11(), self.transform().m22()
         delta = QtCore.QPointF(4 / sx, 4 / sy)

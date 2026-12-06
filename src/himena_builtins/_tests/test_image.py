@@ -1,4 +1,7 @@
+import sys
+from typing import Callable
 import warnings
+import time
 import numpy as np
 from numpy.testing import assert_equal
 from pathlib import Path
@@ -6,17 +9,18 @@ import pytest
 from qtpy import QtCore
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QApplication
-from himena.standards.model_meta import DimAxis, ImageMeta
 from pytestqt.qtbot import QtBot
+from himena.standards.model_meta import DimAxis, ImageMeta
 from himena import MainWindow, StandardType, create_image_model
 from himena.standards.roi import RoiListModel, LineRoi, PointRoi2D, PointsRoi2D
 from himena.standards.roi.core import RectangleRoi
-from himena.testing import WidgetTester, image, file_dialog_response
+from himena.testing import WidgetTester, image, file_dialog_response, choose_one_dialog_response
 from himena.types import WidgetDataModel
 from himena.widgets import SubWindow
+from himena.qt import MainWindowQt
 from himena_builtins.qt.widgets.image import QImageView, QImageLabelView
 from himena_builtins.qt.widgets._image_components import _roi_items as _rois
-from himena_builtins.qt.widgets._image_components._control import ComplexMode
+from himena_builtins.qt.widgets._image_components._control import ComplexMode, QAutoContrastMenu
 from himena_builtins.tools.image import _make_roi_limits_getter, _bbox_list_getter
 from himena_builtins.qt.widgets._image_components._handles import RoiSelectionHandles
 
@@ -46,7 +50,16 @@ def test_image_view(qtbot: QtBot):
         QApplication.processEvents()
         image_view._control._chn_mode_combo.setCurrentText("Comp.")
         QApplication.processEvents()
-        image_view._control._histogram._line_low._show_value_label()
+        image_view._control._histogram._qclim_set._low._show_value_label()
+        image_view._control._histogram._reset_view()
+        clim_menu = image_view._control._histogram._qclim_set._low._get_clim_menu()
+        assert clim_menu is not None
+        clim_menu._on_value_changed()
+
+        image_view._control._zoom_view._make_menu()
+        image_view._control._zoom_view._toggle_enabled()
+        image_view._control._zoom_view._toggle_enabled()
+        image_view._control._zoom_view._set_size(5)
 
         # switch modes
         _shift = Qt.KeyboardModifier.ShiftModifier
@@ -135,6 +148,10 @@ def test_image_view_rgb(qtbot: QtBot):
 
 @pytest.mark.parametrize("unit", ["", "nm"])
 def test_image_view_draw_roi(qtbot: QtBot, unit: str):
+    if sys.platform == "linux":
+        # NOTE: segfaults on CI with any Python version (not only >=3.13) since
+        # PyQt6 6.12
+        pytest.skip("This test is very unstable on Linux")
     image_view = QImageView()
     image_view.show()
     with WidgetTester(image_view) as tester:
@@ -145,6 +162,7 @@ def test_image_view_draw_roi(qtbot: QtBot, unit: str):
             ),
         )
         qtbot.addWidget(image_view)
+        qtbot.waitExposed(image_view)
 
         # test ROI drawing
         vp = image_view._img_view.viewport()
@@ -153,7 +171,9 @@ def test_image_view_draw_roi(qtbot: QtBot, unit: str):
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
 
         # rectangle
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_RECTANGLE)
@@ -161,69 +181,96 @@ def test_image_view_draw_roi(qtbot: QtBot, unit: str):
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
         assert isinstance(image_view._img_view._current_roi_item, _rois.QRectangleRoi)
+        QApplication.processEvents()
         qtbot.keyPress(image_view._img_view, Qt.Key.Key_T)
         assert len(image_view._img_view._roi_items) == 1
+        QApplication.processEvents()
         image_view._img_view._make_menu_for_roi(image_view._img_view._roi_items[0])
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
 
         # ellipse
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_ELLIPSE)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QEllipseRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
 
         # line
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_LINE)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QLineRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(30, 10))
         # line should be removed by clicking somewhere else
+        QApplication.processEvents()
         assert image_view._img_view._current_roi_item is None
+        QApplication.processEvents()
+        QApplication.processEvents()
 
         # rotated rect
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_ROTATED_RECTANGLE)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QRotatedRectangleRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(80, 80))
         # roi should be removed by clicking somewhere else
+        QApplication.processEvents()
         assert image_view._img_view._current_roi_item is None
+        QApplication.processEvents()
+        QApplication.processEvents()
 
         # rotated ellipse
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_ROTATED_ELLIPSE)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QRotatedEllipseRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(80, 80))
         # roi should be removed by clicking somewhere else
+        QApplication.processEvents()
         assert image_view._img_view._current_roi_item is None
+        QApplication.processEvents()
+        QApplication.processEvents()
 
         # circle
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_CIRCLE)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QCircleRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 60))
         # circle should be removed by clicking somewhere else
+        QApplication.processEvents()
         assert image_view._img_view._current_roi_item is None
+        QApplication.processEvents()
+        QApplication.processEvents()
 
         # polygon
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_POLYGON)
         qtbot.mouseClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
+        QApplication.processEvents()
         qtbot.mouseClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 20))
+        QApplication.processEvents()
         qtbot.mouseClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
+        QApplication.processEvents()
         qtbot.mouseClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 30))
+        QApplication.processEvents()
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(30, 30))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QPolygonRoi)
         qtbot.keyClick(image_view._img_view, Qt.Key.Key_Delete)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         assert image_view._img_view._current_roi_item is None
 
         # segmented line
@@ -231,30 +278,38 @@ def test_image_view_draw_roi(qtbot: QtBot, unit: str):
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(20, 20))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
+        QApplication.processEvents()
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(30, 20))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(30, 20))
+        QApplication.processEvents()
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(30, 20))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(30, 20))
+        QApplication.processEvents()
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
 
         # point
         image_view._img_view.switch_mode(image_view._img_view.Mode.ROI_POINT)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(10, 10))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(20, 20))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
+        QApplication.processEvents()
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(40, 40))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(40, 40))
+        QApplication.processEvents()
         assert isinstance(image_view._img_view._current_roi_item, _rois.QPointRoi)
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
-
+        QApplication.processEvents()
 
         # select
         image_view._img_view.switch_mode(image_view._img_view.Mode.SELECT)
         qtbot.mousePress(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(20, 20))
         qtbot.mouseMove(vp, pos=QtCore.QPoint(50, 50))
         qtbot.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
         qtbot.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QtCore.QPoint(50, 50))
+        QApplication.processEvents()
 
 
 def test_image_view_copy_roi(himena_ui: MainWindow, qtbot: QtBot):
@@ -307,9 +362,12 @@ def test_image_view_copy_roi_from_window_to_window(himena_ui: MainWindow, qtbot:
         qtbot.keyClick(image_view_1._roi_col._list_view, Qt.Key.Key_V, modifier=_Ctrl)
         assert len(image_view_0._img_view._roi_items) == 1
         assert len(image_view_1._img_view._roi_items) == 2
+        image_view_1._img_view.standard_ctrl_key_press(Qt.Key.Key_Up)
+        image_view_1._img_view.standard_ctrl_key_press(Qt.Key.Key_Down)
 
 
-def test_image_view_select_roi(qtbot: QtBot):
+def test_image_view_select_roi(make_himena_ui, qtbot: QtBot):
+    ui = make_himena_ui("mock")  # noqa: F841
     image_view = QImageView()
     image_view.resize(150, 150)
     image_view.show()
@@ -507,17 +565,50 @@ def test_constrast_hist(qtbot: QtBot):
     image_view = QImageView()
     image_view.show()
     with WidgetTester(image_view) as tester:
-        tester.update_model(value=np.zeros((100, 100), dtype=np.uint8))
+        xx, yy = np.meshgrid(np.linspace(-3, 3, 100), np.linspace(-3, 3, 100))
+        imgs = np.stack(
+            [np.sin(np.sqrt(xx**2 + yy**2) + i) + i / 5 for i in range(5)],
+            axis=0,
+        )
+        tester.update_model(value=imgs)
         qtbot.addWidget(image_view)
         control = image_view.control_widget()
         qtbot.addWidget(control)
         control._auto_cont_btn.click()
-        control._histogram.set_clim((1, 2))
-        control._histogram._make_context_menu()
-        control._histogram._set_hist_scale_func("linear")
-        control._histogram._set_hist_scale_func("log")
-        control._histogram._img_to_clipboard()
-        control._histogram._reset_view()
+        hist_view = control._histogram
+        hist_view.set_clim((1, 2))
+        hist_view._make_context_menu()
+        hist_view.set_hist_scale("linear")
+        hist_view.set_hist_scale("log")
+        hist_view._img_to_clipboard()
+        hist_view._reset_view()
+        # threshold interface
+
+        hist_view.set_mode("clim")
+        hist_view.set_mode("thresh")
+        hist_view.set_threshold(0.5)
+        assert hist_view.threshold() == pytest.approx(0.5)
+        hist_view.setValueFormat(".2f", always_show=True)
+
+        menu = QAutoContrastMenu(control._auto_cont_btn)
+        image_view.dims_slider.setValue((1,))
+        assert hist_view.clim() != (float(imgs[1].min()), float(imgs[1].max()))
+        menu._toggle_live_auto_contrast()
+        time.sleep(0.11)  # NOTE: callback is throttled
+        QApplication.processEvents()
+        assert hist_view.clim() == (float(imgs[1].min()), float(imgs[1].max()))
+        image_view.dims_slider.setValue((2,))
+        time.sleep(0.11)  # NOTE: callback is throttled
+        QApplication.processEvents()
+        assert hist_view.clim() == (float(imgs[2].min()), float(imgs[2].max()))
+        menu._max_edit.setText("50")
+        menu._min_edit.setText("60")
+        menu._max_edit.setText("40")
+        menu._min_edit.setText("0.1")
+        menu._max_edit.setText("99.9")
+        image_view.dims_slider.setValue((3,))
+        time.sleep(0.11)  # NOTE: callback is throttled
+        QApplication.processEvents()
 
 def test_complex_image(qtbot: QtBot):
     image_view = QImageView()
@@ -564,6 +655,91 @@ def test_image_view_current_roi_index(qtbot: QtBot):
 
 def _get_tester():
     return WidgetTester(QImageView())
+
+def test_number_key_click_events(himena_ui: MainWindowQt, qtbot: QtBot):
+    model = create_image_model(
+        np.zeros((4, 4, 10, 10)),
+        axes=["c", "z", "y", "x"],
+        channel_axis=0,
+    )
+    win = himena_ui.add_data_model(model)
+    image_view: QImageView = win.widget
+
+    with WidgetTester(image_view) as tester:
+        area = himena_ui._backend_main_window._tab_widget.current_widget_area()
+        tester.update_model(model)
+        assert image_view._dims_slider._sliders[0]._slider.value() == 0
+        assert image_view._dims_slider._sliders[1]._slider.value() == 2
+
+        area._set_key_down(Qt.Key.Key_1)
+        qtbot.keyClick(image_view, Qt.Key.Key_Right)
+        area._set_key_up(Qt.Key.Key_1)
+        assert image_view._dims_slider._sliders[0]._slider.value() == 1
+        area._set_key_down(Qt.Key.Key_2)
+        qtbot.keyClick(image_view, Qt.Key.Key_Left)
+        area._set_key_up(Qt.Key.Key_2)
+        assert image_view._dims_slider._sliders[1]._slider.value() == 1
+        area._set_key_down(Qt.Key.Key_2)
+        qtbot.keyClick(image_view, Qt.Key.Key_End)
+        area._set_key_up(Qt.Key.Key_2)
+        assert image_view._dims_slider._sliders[1]._slider.value() == 3
+        area._set_key_down(Qt.Key.Key_2)
+        qtbot.keyClick(image_view, Qt.Key.Key_Home)
+        area._set_key_up(Qt.Key.Key_2)
+        assert image_view._dims_slider._sliders[1]._slider.value() == 0
+
+        assert image_view._control._chn_vis.check_states() == [True, True, True, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_1, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [False, True, True, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_1, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [True, True, True, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_3, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [True, True, False, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_6, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [True, True, False, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_0, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [True, True, True, True]
+        qtbot.keyClick(image_view, Qt.Key.Key_0, modifier=_Ctrl)
+        assert image_view._control._chn_vis.check_states() == [True, True, True, True]
+
+def test_share_quantile(himena_ui: MainWindowQt):
+    model = create_image_model(
+        np.zeros((2, 10, 10)),
+        axes=["c", "y", "x"],
+        channel_axis=0,
+    )
+    win0 = himena_ui.add_data_model(model)
+    win1 = himena_ui.add_data_model(model)
+
+    assert isinstance(win0.widget, QImageView)
+    assert isinstance(win1.widget, QImageView)
+    control0 = win0.widget.control_widget()
+    control1 = win1.widget.control_widget()
+
+    menu = QAutoContrastMenu(control0._auto_cont_btn)
+    menu._min_edit.setText("1")
+    menu._max_edit.setText("99")
+    menu._apply_to_others()
+    assert control0._auto_cont_btn.qminmax == pytest.approx((0.01, 0.99))
+    assert control1._auto_cont_btn.qminmax == pytest.approx((0.01, 0.99))
+
+    win2 = himena_ui.add_tab().add_data_model(model)
+    himena_ui.tabs.current_index = 0
+    assert isinstance(win2.widget, QImageView)
+    control2 = win2.widget.control_widget()
+
+    menu._min_edit.setText("2")
+    menu._max_edit.setText("98")
+    with choose_one_dialog_response(himena_ui, "Only this tab"):
+        menu._apply_to_others()
+        assert control0._auto_cont_btn.qminmax == pytest.approx((0.02, 0.98))
+        assert control1._auto_cont_btn.qminmax == pytest.approx((0.02, 0.98))
+        assert control2._auto_cont_btn.qminmax == pytest.approx((0, 1))
+    with choose_one_dialog_response(himena_ui, "All"):
+        menu._apply_to_others()
+        assert control0._auto_cont_btn.qminmax == pytest.approx((0.02, 0.98))
+        assert control1._auto_cont_btn.qminmax == pytest.approx((0.02, 0.98))
+        assert control2._auto_cont_btn.qminmax == pytest.approx((0.02, 0.98))
 
 def test_crop_image(himena_ui: MainWindow, tmpdir):
     model = create_image_model(
@@ -639,6 +815,14 @@ def test_crop_image(himena_ui: MainWindow, tmpdir):
     _bbox_list_getter(model.metadata, model.value)()
     _make_roi_limits_getter(win, "x")()
     _make_roi_limits_getter(win, "y")()
+
+    # test copying very big image
+    model = create_image_model(
+        np.zeros((2048, 2448)),
+    )
+    himena_ui.add_data_model(model)
+    himena_ui.exec_action("builtins:image:copy-slice-to-clipboard")
+
 
 def test_image_view_commands(himena_ui: MainWindow, tmpdir):
     himena_ui.add_data_model(
@@ -742,6 +926,28 @@ def test_rgb(himena_ui: MainWindow):
     assert view._is_rgb
     himena_ui.exec_action("builtins:image:split-channels")
     assert len(himena_ui.tabs.current()) == 4
+
+def test_split_channels_with_roi(make_himena_ui: Callable[..., MainWindow]):
+    ui = make_himena_ui("qt")
+    model = create_image_model(
+        np.zeros((3, 10, 10)),
+        axes=["c", "y", "x"],
+        rois=RoiListModel(
+            items=[
+                LineRoi(name="line", start=(1, 1), end=(4, 5)),
+                LineRoi(name="line", start=(2, 1), end=(4, 4)),
+            ],
+            indices=np.array([[0], [1]], dtype=np.int32),
+            axis_names=["c", "y", "x"]
+        ),
+        channel_axis=0,
+    )
+    ui.add_data_model(model)
+    ui.exec_action("builtins:image:split-channels")
+    assert len(ui.tabs[0]) == 4
+    assert ui.tabs[0][1].to_model().metadata.unwrap_rois().items[0].start == (1, 1)
+    assert ui.tabs[0][2].to_model().metadata.unwrap_rois().items[0].start == (2, 1)
+    assert len(ui.tabs[0][3].to_model().metadata.unwrap_rois().items) == 0
 
 def test_scale_bar(himena_ui: MainWindow):
     win = himena_ui.add_data_model(
@@ -1005,3 +1211,10 @@ def test_scale_bar_widget():
         }
     )
     widget.get_value()
+
+def test_many_dtypes(himena_ui: MainWindow):
+    for dtype in [
+        np.uint8, np.uint16, np.uint32, np.int8, np.int16, np.int32, np.float16,
+        np.float32, np.float64, np.complex64, np.complex128
+    ]:
+        himena_ui.add_object(np.arange(96).reshape(8, 12).astype(dtype), type=StandardType.IMAGE)

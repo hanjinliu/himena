@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Generic, TYPE_CHECKING, Literal, TypeVar, overload
 import uuid
 import weakref
+from datetime import datetime
 
 from psygnal import Signal
 from magicgui import widgets as mgw
@@ -92,6 +93,7 @@ class WidgetWrapper(_HasMainWindowRef[_W]):
         self._extension_default_fallback: str | None = None
         self._force_not_editable: bool = False
         self._data_modifications = Modifications()
+        self._datetime_last_read: datetime = datetime.now()
 
     @property
     def is_alive(self) -> bool:
@@ -112,6 +114,11 @@ class WidgetWrapper(_HasMainWindowRef[_W]):
         """Get the save behavior of the widget."""
         return self._save_behavior
 
+    @property
+    def title(self) -> str:
+        """Title of the widget."""
+        raise NotImplementedError
+
     def update_default_save_path(
         self,
         path: str | Path,
@@ -126,7 +133,6 @@ class WidgetWrapper(_HasMainWindowRef[_W]):
             path=Path(path), ask_overwrite=ask_overwrite, plugin=plugin
         )
         self._set_ask_save_before_close(False)
-        return None
 
     def _update_model_workflow(
         self,
@@ -145,7 +151,6 @@ class WidgetWrapper(_HasMainWindowRef[_W]):
                 self,
                 self._widget_workflow,
             )
-        return None
 
     @property
     def supports_update_model(self) -> bool:
@@ -246,6 +251,63 @@ class WidgetWrapper(_HasMainWindowRef[_W]):
                 raise ValueError(f"Invalid keyword arguments: {invalid!r}")
             model = WidgetDataModel(value=value, **kwargs)
         self.widget.update_model(model)
+        self._datetime_last_read = datetime.now()
+
+    def to_model(self) -> WidgetDataModel:
+        """Export the widget data."""
+        if not self.supports_to_model:
+            raise ValueError("Widget does not have `to_model` method.")
+        model = self.widget.to_model()  # type: ignore
+        if not isinstance(model, WidgetDataModel):
+            raise TypeError(
+                "`to_model` method must return an instance of WidgetDataModel, got "
+                f"{type(model)} ({self.widget!r})"
+            )
+
+        if model.title is None:
+            model.title = self.title
+        if len(model.workflow) == 0:
+            model.workflow = self._widget_workflow
+        if self.is_modified:
+            self._data_modifications.update_workflow(model)
+        if model.extension_default is None:
+            model.extension_default = self._extension_default_fallback
+        return model
+
+    @property
+    def value(self):
+        """Get the value of the internal widget data model."""
+        return self.to_model().value
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        """Set the value of the internal widget data model."""
+        self.update_value(value)
+
+    def update_value(self, value: Any) -> None:
+        """Update the value of the widget."""
+        if hasattr(self.widget, "update_value"):
+            self.widget.update_value(value)
+        else:
+            model = self.to_model()
+            self.update_model(model.with_value(value))
+
+    def update_metadata(self, metadata: Any) -> None:
+        """Update the metadata of the widget data model."""
+        return self.update_model(self.to_model().with_metadata(metadata))
+
+    def popup_me(self, force_not_editable: bool = False) -> None:
+        """Popup this widget over the main window."""
+        update = {
+            "force_open_with": get_widget_class_id(type(self.widget)),
+            "title": self.title,
+        }
+        if force_not_editable:
+            update["editable"] = False
+        model = self.to_model().model_copy(update=update)
+        back = self._main_window()
+        interf = back._himena_main_window._pick_widget(model)
+        back._add_popup(interf, model.title, self)
 
     def _is_drop_accepted(self, incoming: DragDataModel) -> bool:
         widget = self.widget
@@ -318,6 +380,7 @@ class SubWindow(WidgetWrapper[_W], Layout):
     @title.setter
     def title(self, value: str) -> None:
         self._main_window()._set_window_title(self._frontend_widget(), value)
+        self.renamed.emit(value)
 
     @property
     def state(self) -> WindowState:
@@ -346,39 +409,6 @@ class SubWindow(WidgetWrapper[_W], Layout):
         """Whether the sub-window is present in a main window."""
         return self._alive
 
-    def to_model(self) -> WidgetDataModel:
-        """Export the widget data."""
-        if not self.supports_to_model:
-            raise ValueError("Widget does not have `to_model` method.")
-        model = self.widget.to_model()  # type: ignore
-        if not isinstance(model, WidgetDataModel):
-            raise TypeError(
-                "`to_model` method must return an instance of WidgetDataModel, got "
-                f"{type(model)}"
-            )
-
-        if model.title is None:
-            model.title = self.title
-        if len(model.workflow) == 0:
-            model.workflow = self._widget_workflow
-        if self.is_modified:
-            self._data_modifications.update_workflow(model)
-        if model.extension_default is None:
-            model.extension_default = self._extension_default_fallback
-        return model
-
-    def update_value(self, value: Any) -> None:
-        """Update the value of the widget."""
-        if hasattr(self.widget, "update_value"):
-            self.widget.update_value(value)
-        else:
-            model = self.to_model()
-            self.update_model(model.with_value(value))
-
-    def update_metadata(self, metadata: Any) -> None:
-        """Update the metadata of the widget data model."""
-        return self.update_model(self.to_model().with_metadata(metadata))
-
     def write_model(self, path: str | Path, plugin: str | None = None) -> None:
         """Write the widget data to a file."""
         return self._write_model(path, plugin, self.to_model())
@@ -394,7 +424,6 @@ class SubWindow(WidgetWrapper[_W], Layout):
     ) -> None:
         io_utils.write(model, path, plugin=plugin)
         self.update_default_save_path(path)
-        return None
 
     def _set_modification_tracking(self, enabled: bool) -> None:
         if self._data_modifications.track_enabled == enabled:
@@ -410,6 +439,8 @@ class SubWindow(WidgetWrapper[_W], Layout):
             )
 
     def _set_state(self, value: WindowState, inst: BackendInstructions | None = None):
+        if self.tab_area.is_single_window:
+            raise ValueError("Cannot change state in the single-window mode")
         main = self._main_window()
         front = self._frontend_widget()
         if main._window_state(front) is value:  # if already in the state, do nothing
@@ -563,12 +594,14 @@ class SubWindow(WidgetWrapper[_W], Layout):
         if behavior is None:
             behavior = self.save_behavior
         model = self.to_model()
+        # TODO: check if writer is available before calling get_save_path
         if save_path := behavior.get_save_path(main, model):
 
             def _save():
                 main.set_status_tip(f"Saving {self.title!r} to {save_path}", duration=2)
                 self._write_model(save_path, plugin=plugin, model=model)
                 main.set_status_tip(f"Saved {self.title!r} to {save_path}", duration=2)
+                self._datetime_last_read = datetime.now()
                 return save_path
 
             return _save
@@ -624,6 +657,9 @@ class SubWindow(WidgetWrapper[_W], Layout):
         return self
 
     def _switch_to_file_watch_mode(self):
+        from himena._utils import raise_if_web_backend
+
+        raise_if_web_backend(self._main_window(), "Watching files")
         # TODO: don't use Qt in the future
         from himena.qt._qtwatchfiles import QWatchFileObject
 
@@ -694,6 +730,7 @@ class ParametricWindow(SubWindow[_W]):
             if _is_annotated(annot):
                 _, op = _split_annotated_type(annot)
                 if "bind" not in op:
+                    # user input is required, do not run immediately
                     return False
             else:
                 return False
@@ -772,7 +809,7 @@ class ParametricWindow(SubWindow[_W]):
                 # create a new preview window
                 title = f"{return_value.title} (preview)"
                 prev = self.add_child(result_widget, title=title)
-                main.set_widget_as_preview(prev)
+                main.set_widget_as_preview(prev, True)
                 prev.force_not_editable(True)  # disable editing if possible
                 # move the window so that it does not overlap with the parametric window
                 prev.rect = prevent_window_overlap(self, prev, main._area_size())
@@ -797,6 +834,7 @@ class ParametricWindow(SubWindow[_W]):
         _LOGGER.info("Got tracker: %r", tracker)
         if isinstance(return_value, WidgetDataModel):
             if prev := self._get_preview_window():
+                main.set_widget_as_preview(prev, False)
                 # no need to create a new window, just use the preview window
                 self._preview_window_ref = _do_nothing
                 if self._result_as != "window":

@@ -10,6 +10,7 @@ from himena.types import (
     WidgetClassTuple,
     WindowRect,
     WindowState,
+    ChooseOneString,
 )
 from himena.widgets import MainWindow
 from himena.style import Theme
@@ -22,6 +23,7 @@ from himena.mock.widget import (
     MockParametricWidget,
     MockModelWrapper,
 )
+from himena.widgets._wrapper import WidgetWrapper
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -119,7 +121,7 @@ class MockBackend(BackendMainWindow):
         If None is given, the control widget will be just hidden.
         """
 
-    def _remove_control_widget(self, widget: MockWidget) -> None:
+    def _remove_control_widget(self, widget: MockWidget, delete: bool = True) -> None:
         """Remove the control widget for the given sub window widget from the stack."""
 
     def _window_state(self, widget: MockWidget) -> WindowState:
@@ -190,9 +192,19 @@ class MockBackend(BackendMainWindow):
         title: str,
         message: str,
         choices: list[tuple[str, _T]],
-        how: Literal["buttons", "radiobuttons"] = "buttons",
+        how: ChooseOneString = "buttons",
     ) -> _T | None:
         """Request a choice dialog and return the clicked text."""
+        raise NotImplementedError
+
+    def _request_user_string_input_dialog(
+        self,
+        title: str,
+        message: str,
+        choices: list[tuple[str, _T]],
+        default: str = "",
+    ) -> tuple[str, _T | None] | None:
+        """Request a user string input dialog and return the user input and the choice."""
         raise NotImplementedError
 
     def _show_command_palette(self, kind: str) -> None:
@@ -207,13 +219,9 @@ class MockBackend(BackendMainWindow):
             (widget._title, widget._widget) for widget in self._tabs[i_tab].sub_windows
         ]
 
-    def _del_widget_at(self, i_tab: int, i_window: int) -> None:
+    def _del_widget_at(self, i_tab: int, i_window: int, delete: bool = True) -> None:
         """Delete the `i_window`-th window in the `i_tab`-th tab."""
         del self._tabs[i_tab].sub_windows[i_window]
-
-    def _get_tab_name_list(self) -> list[str]:
-        """Get the list of tab names."""
-        return [tab.title for tab in self._tabs]
 
     def _del_tab_at(self, i_tab: int) -> None:
         """Delete the `i_tab`-th tab.
@@ -223,6 +231,9 @@ class MockBackend(BackendMainWindow):
         """
         del self._tabs[i_tab]
 
+    def _mark_tab_as_single_window_mode(self, i_tab: int) -> None:
+        """Mark the tab as single-window mode"""
+
     def _rename_window_at(self, i_tab: int, i_window: int) -> None:
         """Start renaming the `i_window`-th window in the `i_tab`-th tab."""
 
@@ -231,12 +242,14 @@ class MockBackend(BackendMainWindow):
 
         Return the backend widget.
         """
-        sub_window = MockSubWindow(widget, self._tabs[i_tab], title)
+        _tab = self._tabs[i_tab]
+        sub_window = MockSubWindow(widget, _tab, title)
         widget.set_subwindow(sub_window)
-        self._tabs[i_tab].sub_windows.append(sub_window)
+        _tab.sub_windows.append(sub_window)
+        self._set_current_sub_window_index(i_tab, len(_tab.sub_windows) - 1)
         return sub_window
 
-    def set_widget_as_preview(self, widget: MockWidget):
+    def set_widget_as_preview(self, widget: MockWidget, is_preview: bool) -> None:
         """Set the widget state as the preview mode."""
 
     def add_tab(self, title: str) -> None:
@@ -358,7 +371,7 @@ class MockBackend(BackendMainWindow):
     def _set_status_tip(self, tip: str, duration: float) -> None:
         """Set the status tip of the main window for a duration (sec)."""
 
-    def _show_notification(self, text: str, duration: float) -> None:
+    def _show_notification(self, text: str, duration: float, title: str) -> None:
         """Show notification for a duration (sec)."""
 
     def _set_tooltip(self, tip: str, duration: float, behavior: str) -> None:
@@ -383,5 +396,13 @@ class MockBackend(BackendMainWindow):
     def _add_job_progress(self, future: Future, desc: str, total: int = 0) -> None:
         """Add a job to the job stack."""
 
-    def _add_whats_this(self, text: str, style: Literal["plain", "markdown", "html"]):
+    def _add_whats_this(
+        self,
+        text: str,
+        style: Literal["plain", "markdown", "html"],
+        title: str = "",
+    ):
         """Add a what's this text to the main window."""
+
+    def _add_popup(self, widget, title: str, win: WidgetWrapper):
+        """Popup a widget as a overlay window."""

@@ -7,6 +7,7 @@ from typing import (
     Any,
     Callable,
     ClassVar,
+    Hashable,
     Literal,
     NamedTuple,
     NewType,
@@ -14,6 +15,7 @@ from typing import (
     TypeVar,
     Generic,
     TYPE_CHECKING,
+    Union,
 )
 from pydantic import BaseModel, Field, field_validator
 from himena._descriptors import SaveBehavior
@@ -55,6 +57,13 @@ class WindowState(StrEnum):
 DockAreaString: TypeAlias = Literal["top", "bottom", "left", "right"]
 WindowStateString: TypeAlias = Literal["min", "max", "normal", "full"]
 
+ChooseOneString: TypeAlias = Literal["buttons", "radiobuttons", "palette"]
+"""Type for the parameter used in `exec_choose_one_dialog`.
+- "buttons": horizontal buttons
+- "radiobuttons": vertical radio buttons.
+- "palette": VSCode-like command palette.
+"""
+
 
 class NewWidgetBehavior(StrEnum):
     """Behavior of adding a widget."""
@@ -82,6 +91,58 @@ class _Void:
 
 
 _void = _Void()
+
+
+class UseSubWindow(BaseModel):
+    model_config = PYDANTIC_CONFIG_STRICT
+
+    kind: Literal["subwindow"] = Field(
+        "subwindow",
+        description="Use subwindow to show the data.",
+        frozen=True,
+    )
+    window_rect_override: Callable[["Size"], "WindowRect"] | None = Field(
+        None,
+        description="Function to override the window rectangle.",
+    )
+
+
+class UseTab(BaseModel):
+    model_config = PYDANTIC_CONFIG_STRICT
+
+    kind: Literal["tab"] = Field(
+        "tab",
+        description="Use tab to show the data.",
+        frozen=True,
+    )
+
+
+class UseDockWidget(BaseModel):
+    model_config = PYDANTIC_CONFIG_STRICT
+
+    kind: Literal["dock"] = Field(
+        "dock",
+        description="Use dock widget to show the data.",
+        frozen=True,
+    )
+    area: DockArea = Field(
+        DockArea.RIGHT,
+        description="Area to dock the widget.",
+    )
+    allowed_areas: list[DockArea] | None = Field(
+        None,
+        description="Allowed areas to dock the widget.",
+    )
+
+    @field_validator("area", mode="before")
+    def _validate_area(cls, v):
+        return DockArea(v)
+
+    @field_validator("allowed_areas", mode="before")
+    def _validate_allowed_areas(cls, v):
+        if isinstance(v, (str, DockArea)):
+            v = [v]
+        return [DockArea(area) for area in v]
 
 
 class WidgetDataModel(GenericModel[_T]):
@@ -146,7 +207,10 @@ class WidgetDataModel(GenericModel[_T]):
         False,
         description="Whether to update the input data instead of creating a new window.",
     )
-    window_rect_override: Callable[["Size"], "WindowRect"] | None = Field(None)
+    output_window_type: Union[UseSubWindow, UseTab, UseDockWidget] = Field(
+        default_factory=UseSubWindow,
+        description="How to show the output widget.",
+    )
 
     def with_value(
         self,
@@ -173,6 +237,36 @@ class WidgetDataModel(GenericModel[_T]):
             force_open_with=None,
             update_inplace=update_inplace,
         )  # these parameters must be reset
+        return self.model_copy(update=update)
+
+    def use_subwindow(
+        self,
+        window_rect_override: Callable[["Size"], "WindowRect"] | None = None,
+    ) -> "WidgetDataModel[_T]":
+        update = {
+            "output_window_type": UseSubWindow(
+                window_rect_override=window_rect_override
+            )
+        }
+        return self.model_copy(update=update)
+
+    def use_tab(self) -> "WidgetDataModel[_T]":
+        update = {"output_window_type": UseTab()}
+        return self.model_copy(update=update)
+
+    def use_dock_widget(
+        self,
+        area: DockArea | DockAreaString = "right",
+        allowed_areas: list[DockArea | DockAreaString] | None = None,
+    ) -> "WidgetDataModel[_T]":
+        if allowed_areas is None:
+            allowed_areas = ["top", "bottom", "left", "right"]
+        update = {
+            "output_window_type": UseDockWidget(
+                area=area,
+                allowed_areas=allowed_areas,
+            )
+        }
         return self.model_copy(update=update)
 
     def astype(self, new_type: str):
@@ -294,7 +388,7 @@ class WidgetDataModel(GenericModel[_T]):
     def _validate_extension_default(cls, v: str, values):
         if v is None:
             return None
-        if not v.startswith("."):
+        if v and not v.startswith("."):
             return f".{v}"
         return v
 
@@ -343,6 +437,10 @@ class ClipboardDataModel(BaseModel):
     files: list[Path] = Field(
         default_factory=list,
         description="List of file paths in the clipboard if exists.",
+    )
+    mime: dict[str, bytes] = Field(
+        default_factory=dict,
+        description="Raw MIME data in the clipboard if exists.",
     )
     internal_data: Any | None = Field(
         default=None,
@@ -624,7 +722,11 @@ class FutureInfo(_HasDynamicAttribute):
     track: ModelTrack | None = None
     kwargs: dict[str, Any] = field(default_factory=dict)
     top_left: tuple[int, int] | None = None
+    """Top-left position of the output widget."""
     size: Size[int] | None = None
+    """Size of the output widget."""
+    tab_hash: Hashable | None = None
+    """The hash of the tab where the resulting WidgetDataModel will be added."""
 
     def resolve_type_hint(self, ns: dict[str, Any]) -> "FutureInfo":
         if isinstance(self.type_hint, str):
@@ -640,6 +742,7 @@ class FutureInfo(_HasDynamicAttribute):
             kwargs=self.kwargs,
             top_left=self.top_left,
             size=self.size,
+            tab_hash=self.tab_hash,
         )
 
 
@@ -648,7 +751,7 @@ Parametric = NewType("Parametric", Any)
 
 This type can be interpreted by the injection store processor. For example, in the
 following code, `my_plugin_function` will be converted into a parametric widget
-with inputs `a` and `b`..
+with inputs `a` and `b`.
 
 ``` python
 from himena.plugin import register_function
@@ -700,9 +803,33 @@ class BackendInstructions(BaseModel):
         "be called to get the response.",
         frozen=True,
     )
+    user_string_input_response: Callable[[], tuple[str, Any | None]] | None = Field(
+        default=None,
+        description="If provided, user string input dialog will be skipped and this "
+        "function will be called to get the response.",
+        frozen=True,
+    )
+    user_input_response: Callable[[], dict[str, Any]] | None = Field(
+        default=None,
+        description="If provided, parametric dialog will be skipped and this function "
+        "will be called to get the response.",
+        frozen=True,
+    )
     gui_execution: bool = Field(default=True)
     process_model_output: bool = Field(default=True)
     unwrap_future: bool = Field(default=False)
+    notification_callback: Callable[[str, str], Any | None] = Field(
+        default=lambda text, title: None,
+        description="Callback function when notification is shown.",
+    )
+    notification_response: str | None = Field(
+        default=None,
+    )
+    notify_file_changed: bool = Field(
+        default=True,
+        description="Whether to notify the user if the file has changed, moved or "
+        "deleted on disk.",
+    )
 
     def updated(self, **kwargs) -> "BackendInstructions":
         return self.model_copy(update=kwargs)
@@ -738,6 +865,9 @@ def my_plugin_function() -> WidgetConstructor:
     return MyWidget
 ```
 """
+
+AnyContext = NewType("AnyContext", dict[str, Any])
+"""Any context dictionary that can be used for dependency injection."""
 
 
 @dataclass(frozen=True)

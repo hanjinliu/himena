@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 import warnings
 
 import numpy as np
 from app_model.backends.qt import QModelMenu
+import magicgui.widgets as mgw
 import qtpy
 from qtpy import QtWidgets as QtW, QtCore
 from qtpy import QtGui
@@ -94,16 +95,6 @@ def ndarray_to_qimage(arr: NDArray[np.uint8], alpha: int = 255) -> QtGui.QImage:
     )
 
 
-@contextmanager
-def qsignal_blocker(widget: QtW.QWidget):
-    was_blocked = widget.signalsBlocked()
-    widget.blockSignals(True)
-    try:
-        yield
-    finally:
-        widget.blockSignals(was_blocked)
-
-
 def get_main_window(widget: QtW.QWidget) -> MainWindowQt:
     """Traceback the main window from the given widget"""
     parent = widget
@@ -122,6 +113,52 @@ def build_qmodel_menu(menu_id: str, app: str, parent: QtW.QWidget) -> QModelMenu
     return menu
 
 
+def drag_files(
+    path_or_paths: str | Path | list[str | Path],
+    /,
+    *,
+    desc: str | None = None,
+    source: QtW.QWidget | None = None,
+    exec: bool = True,
+    plugin: str | None = None,
+) -> QtGui.QDrag:
+    """Create a QDrag object for the given file path(s).
+
+    Mouse drag object constructed by this function is equivalent to dragging files from
+    the file explorer etc.
+
+    Parameters
+    ----------
+    path_or_paths : str | Path | list[str | Path]
+        The file path or list of file paths to drag.
+    desc : str, optional
+        The description of the drag. This will be shown in the drag image.
+    source : QWidget, optional
+        The widget that is the source of the drag.
+    exec : bool, default True
+        Whether to execute the drag immediately. Setting this to false is useful when
+        you want to test the QDrag object construction.
+    """
+    drag = QtGui.QDrag(source)
+    mime = QtCore.QMimeData()
+    if isinstance(path_or_paths, (str, Path)):
+        paths = [Path(path_or_paths)]
+    else:
+        paths = [Path(p) for p in path_or_paths]
+    url_list = [QtCore.QUrl.fromLocalFile(str(p.resolve())) for p in paths]
+    mime.setUrls(url_list)
+    if desc is None:
+        _s = "s" if len(paths) > 1 else ""
+        desc = f"{len(paths)} file{_s}"
+    if plugin is not None:
+        mime.setData("text/himena-open-plugin", plugin.encode())
+    drag.setPixmap(_text_to_pixmap(desc, source))
+    drag.setMimeData(mime)
+    if exec:
+        drag.exec()
+    return drag
+
+
 def drag_model(
     model: WidgetDataModel | DragDataModel,
     *,
@@ -130,7 +167,7 @@ def drag_model(
     text_data: str | Callable[[], str] | None = None,
     exec: bool = True,
 ) -> QtGui.QDrag:
-    """Create a QDrag object for the given model"""
+    """Create a QDrag object for the given model."""
     drag = QtGui.QDrag(source)
     _drag.drag(model)
     mime = QtCore.QMimeData()
@@ -148,12 +185,11 @@ def drag_model(
     mime.setText(text_data)
     if desc is None:
         desc = "model"
-    qlabel = QtW.QLabel(desc)
-    pixmap = QtGui.QPixmap(qlabel.size())
-    qlabel.render(pixmap)
-    drag.setPixmap(pixmap)
+    drag.setPixmap(_text_to_pixmap(desc, source))
     drag.setMimeData(mime)
     drag.destroyed.connect(_drag.clear)
+    cursor = QtGui.QCursor(QtCore.Qt.CursorShape.OpenHandCursor)
+    drag.setDragCursor(cursor.pixmap(), QtCore.Qt.DropAction.MoveAction)
     if exec:
         drag.exec()
     return drag
@@ -222,3 +258,45 @@ def drag_command(
         source=source,
         exec=exec,
     )
+
+
+def _text_to_pixmap(text: str, parent: QtW.QWidget | None = None) -> QtGui.QPixmap:
+    qlabel = QtW.QLabel(parent)
+    qlabel.setText(text)
+    if parent is not None:
+        # This is not needed in Windows, but in Ubuntu the background color is not
+        # correctly set without this.
+        with suppress(Exception):
+            pal = parent.palette()
+            background = pal.color(QtGui.QPalette.ColorRole.Window)
+            foreground = pal.color(QtGui.QPalette.ColorRole.WindowText)
+            qlabel.setStyleSheet(
+                f"QLabel {{ background-color: {background.name()}; "
+                f"color: {foreground.name()}; }}"
+            )
+    # NOTE: very strangely, only the height needs to be divided by ratio
+    metric = qlabel.fontMetrics()
+    ratio = qlabel.devicePixelRatioF()
+    rect = metric.boundingRect(text)
+    text_width = int(rect.width() * ratio)
+    text_height = int(rect.height() * ratio)
+    qsize = QtCore.QSize(text_width + 10, text_height + 6)
+    qlabel.setFixedSize(qsize.width(), int(qsize.height() / ratio))
+    pixmap = QtGui.QPixmap(qsize)
+    pixmap.setDevicePixelRatio(ratio)
+    qlabel.render(pixmap)
+    return pixmap
+
+
+def split_widget_and_interface(widget) -> tuple[Any, QtW.QWidget]:
+    if hasattr(widget, "native_widget"):
+        interf = widget
+        native_widget = interf.native_widget()
+    elif isinstance(widget, mgw.Widget):
+        interf = widget
+        native_widget = interf.native
+    elif isinstance(widget, QtW.QWidget):
+        interf = native_widget = widget
+    else:
+        raise TypeError(f"Expected a widget or an interface, got {type(widget)}")
+    return interf, native_widget

@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, auto
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterator, cast
+from typing import TYPE_CHECKING, Callable, cast
 from logging import getLogger
 
 from app_model.types import MenuItem
@@ -28,7 +28,9 @@ from himena import _drag
 
 if TYPE_CHECKING:
     from PyQt6 import QtWidgets as QtW
+    from app_model.backends.qt import QModelMenu
     from himena.qt.main_window import MainWindowQt
+    from himena.qt._qmain_window import QMainWindow
     from himena.widgets import SubWindow
 
 _LOGGER = getLogger(__name__)
@@ -46,20 +48,21 @@ class QSubWindowArea(QtW.QMdiArea):
         self._last_drag_pos: QtCore.QPoint | None = None
         self.setActivationOrder(QtW.QMdiArea.WindowOrder.ActivationHistoryOrder)
         self._last_active_window_id: QSubWindow | None = None
-        self._space_key_down = False
         self._tooltip_widget = QToolTipWidget(self)
 
     def addSubWindow(self, sub_window: QSubWindow):
         super().addSubWindow(sub_window)
         sub_window.show()
 
-    def iter_widgets(self) -> Iterator[QtW.QWidget]:
-        """Iterate over all widgets in the sub-window area."""
-        for sub_window in self.subWindowList():
-            yield sub_window.widget()
+    def _qmain_window(self) -> QMainWindow | None:
+        try:
+            return get_main_window(self)._backend_main_window
+        except Exception:
+            return None
 
-    def indexOf(self, sub_window: QSubWindow) -> int:
-        return self.subWindowList().index(sub_window)
+    def _prepare_close(self):
+        self.removeEventFilter(self)
+        self.area_focused.disconnect()
 
     def relabel_widgets(self):
         """Update the 0, 1, 2... labels in the sub-windows."""
@@ -93,49 +96,54 @@ class QSubWindowArea(QtW.QMdiArea):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent):
-        self._mouse_move_event(event)
+        self._mouse_move_event(event.buttons(), event.pos())
 
-    def _mouse_move_event(self, event: QtGui.QMouseEvent):
+    def _mouse_move_event(self, buttons: QtCore.Qt.MouseButton, pos: QtCore.QPoint):
         if (
-            (event.buttons() & Qt.MouseButton.LeftButton)
-            and self._space_key_down
-            or (event.buttons() & Qt.MouseButton.MiddleButton)
+            (buttons & Qt.MouseButton.LeftButton)
+            and (main := self._qmain_window())
+            and (Qt.Key.Key_Space in main._keys_down)
+            or (buttons & Qt.MouseButton.MiddleButton)
         ):
             if self._last_drag_pos is None:
                 return None
             # move all the windows
-            dpos = event.pos() - self._last_drag_pos
+            dpos = pos - self._last_drag_pos
             for sub_window in self.subWindowList():
                 sub_window.move(sub_window.pos() + dpos)
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
-        self._last_drag_pos = event.pos()
+        self._last_drag_pos = pos
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent):
+        self._mouse_release_event(event.button(), event.pos())
+
+    def _mouse_release_event(self, button: QtCore.Qt.MouseButton, pos: QtCore.QPoint):
         # reset cursor state
         is_click = self._last_press_pos is not None and (
-            (event.pos() - self._last_press_pos).manhattanLength() < 8
+            (pos - self._last_press_pos).manhattanLength() < 8
         )
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self._last_press_pos = self._last_drag_pos = None
 
         # check if any window is under the cursor
         for sub_window in self.subWindowList():
-            if sub_window.rect().contains(sub_window.mapFromParent(event.pos())):
+            if sub_window.rect().contains(sub_window.mapFromParent(pos)):
                 if not sub_window.is_current():
                     sub_window.set_is_current(True)
                     self.subWindowActivated.emit(sub_window)
                 break
         else:
-            if event.button() == Qt.MouseButton.RightButton and is_click:
+            if button == Qt.MouseButton.RightButton and is_click:
                 # context menu
                 app = get_main_window(self).model_app
                 menu = build_qmodel_menu(MenuId.FILE_NEW, app, self)
-                menu.exec(event.globalPos())
+                menu.exec(self.mapToGlobal(pos))
 
     def eventFilter(self, obj, a0: QtCore.QEvent) -> bool:
         with suppress(RuntimeError):
-            if a0.type() == QtCore.QEvent.Type.FocusIn:
+            tp = a0.type()
+            if tp == QtCore.QEvent.Type.FocusIn:
                 if obj is not self:
                     if isinstance(obj, (QtW.QStyle, QtW.QAbstractButton, QtW.QMenuBar)):
                         return False
@@ -149,16 +157,13 @@ class QSubWindowArea(QtW.QMdiArea):
                 else:
                     self._set_area_focused()
                     _LOGGER.debug("QSubWindowArea.eventFilter: TabArea focused.")
-            elif a0.type() in (
-                QtCore.QEvent.Type.KeyPress,
-                QtCore.QEvent.Type.KeyRelease,
-            ):
+            elif tp == QtCore.QEvent.Type.KeyPress:
                 a0 = cast(QtGui.QKeyEvent, a0)
-                self._space_key_down = (
-                    a0.key() == Qt.Key.Key_Space
-                    and a0.type() == QtCore.QEvent.Type.KeyPress
-                )
-            elif a0.type() == QtCore.QEvent.Type.MouseMove:
+                self._set_key_down(a0.key())
+            elif tp == QtCore.QEvent.Type.KeyRelease:
+                a0 = cast(QtGui.QKeyEvent, a0)
+                self._set_key_up(a0.key())
+            elif tp == QtCore.QEvent.Type.MouseMove:
                 a0 = cast(QtGui.QMouseEvent, a0)
                 if self._tooltip_widget.isVisible():
                     if self._tooltip_widget._behavior == "follow":
@@ -167,6 +172,16 @@ class QSubWindowArea(QtW.QMdiArea):
                         self._tooltip_widget.hide()
             return super().eventFilter(obj, a0)
         return False
+
+    # NOTE: dropEvent is implemented on QTabWidget side.
+
+    def _set_key_down(self, key: int):
+        if main := self._qmain_window():
+            main._keys_down.add(key)
+
+    def _set_key_up(self, key: int):
+        if main := self._qmain_window():
+            main._keys_down.discard(key)
 
     def _set_area_focused(self):
         self.area_focused.emit()
@@ -225,7 +240,7 @@ def _icon_for_id(icon_id: TitleIconId, color: str) -> QtGui.QIcon:
         return _get_icon(
             "material-symbols:filter-none-outline-rounded", rotate=180, color=color
         )
-    else:
+    else:  # pragma: no cover
         raise ValueError(f"Invalid icon id: {icon_id}")
 
 
@@ -450,7 +465,6 @@ class QSubWindow(QtW.QMdiSubWindow):
                     size_old,
                     new_rect.size(),
                 )
-        return None
 
     def _set_geometry_animated(self, rect: QtCore.QRect):
         if self._anim_geometry.state() == QtCore.QAbstractAnimation.State.Running:
@@ -515,6 +529,16 @@ class QSubWindow(QtW.QMdiSubWindow):
         self._qt_mdiarea()._tooltip_widget.hide()
         return super().focusOutEvent(e)
 
+    def set_single_window_mode(self):
+        self._title_bar._minimize_btn.hide()
+        self._title_bar._toggle_size_btn.hide()
+        self._title_bar._close_btn.hide()
+        self._title_bar._is_single_window_mode = True
+        self._title_bar._index_label.hide()
+
+    def is_single_window_mode(self):
+        return self._title_bar._is_single_window_mode
+
 
 class QTitleBarToolButton(QtW.QToolButton):
     """Tool button for the title bar of the sub-window."""
@@ -532,6 +556,7 @@ class QTitleBarToolButton(QtW.QToolButton):
         self.setToolTip(tooltip)
         self.clicked.connect(callback)
         self._update_icon_color(color)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def _set_size(self, size: int):
         self.setFixedSize(size, size)
@@ -566,6 +591,7 @@ class QSubWindowTitleBar(QtW.QFrame):
         self._is_double_clicking: bool = False
         self._resize_position: QtCore.QPoint | None = None
         self._subwindow = subwindow
+        self._is_single_window_mode = False
 
         self.setFrameShape(QtW.QFrame.Shape.StyledPanel)
         self.setFrameShadow(QtW.QFrame.Shadow.Raised)
@@ -673,7 +699,6 @@ class QSubWindowTitleBar(QtW.QFrame):
                 return None
         elif hasattr(interf, "__himena_model_type__"):
             return interf.__himena_model_type__
-        return None
 
     def _set_visible(self, visible: bool):
         if visible:
@@ -727,6 +752,8 @@ class QSubWindowTitleBar(QtW.QFrame):
         self._subwindow.state_change_requested.emit(WindowState.MIN)
 
     def _toggle_size(self):
+        if self._is_single_window_mode:
+            return
         if self._subwindow._window_state is WindowState.NORMAL:
             self._subwindow.state_change_requested.emit(WindowState.MAX)
         else:
@@ -775,23 +802,24 @@ class QSubWindowTitleBar(QtW.QFrame):
         _middle_btn = event.buttons() & Qt.MouseButton.MiddleButton
         _ctrl_mod = event.modifiers() & Qt.KeyboardModifier.ControlModifier
         if (_left_btn and _ctrl_mod) or _middle_btn:
-            # start dragging subwindow
-            self._is_window_drag_mode = True
-            drag = self._make_subwindow_drag()
-            self._subwindow.hide()
-            try:
-                drag.exec()
-            finally:
-                # NOTE: if subwindow is dropped to another tab, the old one will be
-                # removed from the MdiArea. In this case, the subwindow should not
-                # be shown again.
-                if self._subwindow.parent():
-                    self._subwindow.show()
+            if not self._is_single_window_mode:
+                # start dragging subwindow
+                self._is_window_drag_mode = True
+                drag = self._make_subwindow_drag()
+                self._subwindow.hide()
+                try:
+                    drag.exec()
+                finally:
+                    # NOTE: if subwindow is dropped to another tab, the old one will be
+                    # removed from the MdiArea. In this case, the subwindow should not
+                    # be shown again.
+                    if self._subwindow.parent():
+                        self._subwindow.show()
         else:
             if _subwin._window_state == WindowState.MIN:
                 # cannot move minimized window
                 return
-        self._store_drag_position(event.globalPos())
+        self._drag_position = self._calc_drag_position(event.globalPos())
         return super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent):
@@ -803,6 +831,7 @@ class QSubWindowTitleBar(QtW.QFrame):
             and self._drag_position is not None
             and _subwin._resize_state is ResizeState.NONE
             and not self._is_window_drag_mode
+            and not self._is_single_window_mode
         ):
             g = _subwin.geometry()
             main_qsize = _subwin._qt_mdiarea().size()
@@ -822,7 +851,7 @@ class QSubWindowTitleBar(QtW.QFrame):
                     _last_geo.width(),
                     _last_geo.height(),
                 )
-                self._store_drag_position(event.globalPos())
+                self._drag_position = self._calc_drag_position(event.globalPos())
             else:
                 # drag the subwindow
                 new_pos = event.globalPos() - self._drag_position
@@ -847,7 +876,8 @@ class QSubWindowTitleBar(QtW.QFrame):
             self._fix_position()
         elif event.button() == Qt.MouseButton.RightButton:
             # context menu
-            if (event.pos() - self._drag_position).manhattanLength() < 10:
+            pos1 = self._calc_drag_position(event.globalPos())
+            if (pos1 - self._drag_position).manhattanLength() < 10:
                 context_menu = self._prep_window_menu()
                 context_menu.exec(event.globalPos())
         return super().mouseReleaseEvent(event)
@@ -911,22 +941,20 @@ class QSubWindowTitleBar(QtW.QFrame):
         return self._subwindow.dropEvent(a0)
 
     def enterEvent(self, event):
-        ui = get_main_window(self)
-        ui.set_status_tip("`Ctrl+LeftButton` or `MiddleButton` to drag the window")
+        if not self._is_single_window_mode:
+            ui = get_main_window(self)
+            ui.set_status_tip("`Ctrl+LeftButton` or `MiddleButton` to drag the window")
         return super().enterEvent(event)
 
     def leaveEvent(self, a0):
-        try:
+        with suppress(ValueError):
             main = get_main_window(self)
-        except ValueError:
-            pass
-        else:
             main.set_status_tip("")
         return super().leaveEvent(a0)
 
-    def _store_drag_position(self, global_pos: QtCore.QPoint):
+    def _calc_drag_position(self, global_pos: QtCore.QPoint) -> QtCore.QPoint:
         subwin = self._subwindow
-        self._drag_position = global_pos - subwin.frameGeometry().topLeft()
+        return global_pos - subwin.frameGeometry().topLeft()
 
     def _fix_position(self):
         self_pos = self.mapToGlobal(self._subwindow.rect().topRight())
@@ -963,10 +991,10 @@ class QSubWindowTitleBar(QtW.QFrame):
             return None
         ui = get_main_window(self)
         model_subtypes = model_type.split(".")
-        supertype_menus: list[QtW.QMenu] = []
+        supertype_menus: list[QModelMenu] = []
         _id = f"/model_menu:{model_type}"
 
-        context_menu = build_qmodel_menu(_id, app=ui.model_app.name, parent=self)
+        model_menu = build_qmodel_menu(_id, app=ui.model_app.name, parent=self)
         ctx = ui._ctx_keys
         ctx._update(ui)
         ctx_dict = ctx.dict()
@@ -987,17 +1015,18 @@ class QSubWindowTitleBar(QtW.QFrame):
                         open_in_actions.append(action)
         if open_in_actions and _n_enabled > 0:
             open_in_menu = QtW.QMenu()
-            open_in_menu.setParent(context_menu, open_in_menu.windowFlags())
+            open_in_menu.setParent(model_menu, open_in_menu.windowFlags())
             open_in_menu.setTitle("Open in ...")
-            actions = context_menu.actions()
+            actions = model_menu.actions()
             if len(actions) == 0:
-                context_menu.addMenu(open_in_menu)
+                model_menu.addMenu(open_in_menu)
             else:
-                context_menu.insertMenu(actions[0], open_in_menu)
+                model_menu.insertMenu(actions[0], open_in_menu)
             for action in open_in_actions:
                 open_in_menu.addAction(action)
 
-        # also add supertype actions
+        # Also add supertype actions. For example, all the actions for "array" should
+        # be available for "array.image" as well.
         for num in range(1, len(model_subtypes)):
             _typ = ".".join(model_subtypes[:num])
             _id = f"/model_menu:{_typ}"
@@ -1005,25 +1034,36 @@ class QSubWindowTitleBar(QtW.QFrame):
             _menu.setTitle(f'"{_typ}" menu')
             supertype_menus.append(_menu)
         if supertype_menus:
-            context_menu.addSeparator()
+            model_menu.addSeparator()
             for menu in supertype_menus:
-                if not menu.isEmpty():
-                    context_menu.addMenu(menu)
-        context_menu.update_from_context(ctx_dict)
-        return context_menu
+                if menu.isEmpty():
+                    continue
+                if _num_actions(model_menu) + _num_actions(menu) > 16:
+                    model_menu.addMenu(menu)
+                else:
+                    for action in menu.actions():
+                        if action.text():
+                            model_menu.addAction(action)
+                    model_menu.addSeparator()
+
+        model_menu.update_from_context(ctx_dict)
+        return model_menu
 
     def _prep_action_hints_menu(self) -> QtW.QMenu:
         ui = get_main_window(self)
         model_type = self._get_model_type()
+        menu = QtW.QMenu()
         if model_type is None:
-            return QtW.QMenu()
+            return menu
         subwin = self._subwindow._my_wrapper()
         last_step = subwin._widget_workflow.last()
         if last_step is None:
-            return QtW.QMenu()
-        menu = QtW.QMenu()
-        for sug in ui.action_hint_registry.iter_suggestion(model_type, last_step):
-            menu.addAction(sug.get_title(ui), sug.make_executor(ui, last_step))
+            return menu
+        for attr, executor in ui.action_hint_registry.iter_executors(
+            ui, model_type, last_step
+        ):
+            action = menu.addAction(attr.title, executor)
+            action.setToolTip(attr.tooltip)
         menu.setParent(self, menu.windowFlags())
         return menu
 
@@ -1035,6 +1075,11 @@ class QSubWindowTitleBar(QtW.QFrame):
         pos_local = btn.rect().bottomLeft()
         pos_global = btn.mapToGlobal(pos_local)
         menu.exec(pos_global)
+
+
+def _num_actions(menu: QtW.QMenu) -> int:
+    """Count the number of commands in the menu"""
+    return len([a for a in menu.actions() if a.text()])
 
 
 def pixmap_resized(

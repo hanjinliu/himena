@@ -47,6 +47,11 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class PluginConfigTuple(NamedTuple):
+    """Tuple to hold plugin configuration information.
+
+    e.g. PluginConfigTuple(title="Global Settings", GlobalConfig(), GlobalConfig)
+    """
+
     title: str
     config: PluginConfigType
     config_class: type
@@ -64,7 +69,7 @@ class PluginConfigTuple(NamedTuple):
                 # here.
         elif isinstance(config, BaseModel):
             out = {}
-            for _fname, _finfo in config.model_fields.items():
+            for _fname, _finfo in type(config).model_fields.items():
                 options = {}
                 if tooltip := _finfo.description:
                     options["tooltip"] = tooltip
@@ -101,6 +106,10 @@ class AppTip:
     short: str
     long: str
 
+    def clone(self) -> Self:
+        """Create a copy of the instance."""
+        return AppTip(short=self.short, long=self.long)
+
 
 class AppActionRegistry:
     _global_instance: AppActionRegistry | None = None
@@ -108,6 +117,10 @@ class AppActionRegistry:
     def __init__(self):
         self._actions: dict[str, Action] = {}
         self._actions_dynamic: set[str] = set()
+        # Maps an alias command ID to the command ID it is an alias of. Alias commands
+        # are the ones that do the exactly same thing as the original command but are
+        # registered under different menus.
+        self._command_aliases: dict[str, str] = {}
         self._submenu_titles: dict[str, str] = {
             MenuId.FILE_NEW: "New ...",
             MenuId.TOOLS_DOCK: "Dock widgets",
@@ -118,6 +131,8 @@ class AppActionRegistry:
         }
         self._submenu_order: dict[str, int] = {}
         self._installed_plugins: list[str] = []
+        # (plugin name, backend) of the plugins already installed
+        self._installed_plugin_keys: set[tuple[str, str]] = set()
         self._plugin_default_configs: dict[str, PluginConfigTuple] = {}
         self._modification_trackers: dict[str, Callable[[_T, _T], ReproduceArgs]] = {}
         self._app_tips: list[AppTip] = []
@@ -151,16 +166,36 @@ class AppActionRegistry:
         if len(self._app_tips) == 0:
             return None
         tip = random.choice(self._app_tips)
-        return AppTip(short=tip.short, long=tip.long)
+        return tip.clone()
 
-    def add_action(self, action: Action, is_dynamic: bool = False) -> None:
-        """Add an action to the registry."""
+    def add_action(
+        self,
+        action: Action,
+        is_dynamic: bool = False,
+        alias_of: str | None = None,
+    ) -> None:
+        """Add an action to the registry.
+
+        Parameters
+        ----------
+        action : Action
+            The action to be registered.
+        is_dynamic : bool, default False
+            If true, the action is considered dynamically created, thus will not be
+            listed in the keybinding editor.
+        alias_of : str, optional
+            If given, this action is an alias of the command of this ID. Alias commands
+            are hidden from the command palette and the keybinding editor, and their
+            keybindings always follow the original command.
+        """
         id_ = action.id
         if id_ in self._actions:
             raise ValueError(f"Action ID {id_} already exists.")
         self._actions[id_] = action
         if is_dynamic:
             self._actions_dynamic.add(id_)
+        if alias_of is not None:
+            self._command_aliases[id_] = alias_of
 
     @property
     def installed_plugins(self) -> list[str]:
@@ -240,6 +275,7 @@ class AppActionRegistry:
         app.register_actions(actions)
         app.menus.append_menu_items(to_add)
         app._dynamic_command_ids.update(self._actions_dynamic)
+        app._command_aliases.update(self._command_aliases)
         return new_menu_ids
 
 
@@ -291,6 +327,7 @@ def register_function(
     enablement: BoolOp | None = None,
     keybindings: Sequence[KeyBindingRule] | None = None,
     run_async: bool = False,
+    tooltip: str | None = None,
     command_id: str | None = None,
     group: str | None = None,
     icon: str | None = None,
@@ -308,6 +345,7 @@ def register_function(
     enablement: BoolOp | None = None,
     keybindings: Sequence[KeyBindingRule] | None = None,
     run_async: bool = False,
+    tooltip: str | None = None,
     command_id: str | None = None,
     group: str | None = None,
     icon: str | None = None,
@@ -324,6 +362,7 @@ def register_function(
     enablement=None,
     keybindings=None,
     run_async=False,
+    tooltip=None,
     command_id=None,
     group=None,
     icon=None,
@@ -338,7 +377,8 @@ def register_function(
     func : callable, optional
         Function to register as an action.
     menus : str or sequence of str, default "plugins"
-        Menu(s) to add the action. Submenus are separated by `/`.
+        Menu(s) to add the action. Submenus are separated by `/`. You can use menu IDs
+        start with "/model_menu" to specify the submenu under the model menu.
     title : str, optional
         Title of the action. Name of the function will be used if not given.
     types: str or sequence of str, optional
@@ -351,6 +391,8 @@ def register_function(
     run_async : bool, default False
         If true, the function will be executed asynchronously. Note that if the function
         updates the GUI, running it asynchronously may cause issues.
+    tooltip : str, optional
+        Tooltip text for the action. If not given, the function docstring will be used.
     command_id : str, optional
         Command ID. If not given, the function qualname will be used.
     group : str, optional
@@ -371,6 +413,7 @@ def register_function(
             enablement=enablement,
             keybindings=keybindings,
             run_async=run_async,
+            tooltip=tooltip,
             command_id=command_id,
             group=group,
             icon=icon,
@@ -395,6 +438,7 @@ def make_action_for_function(
     enablement=None,
     keybindings=None,
     run_async: bool = False,
+    tooltip: str | None = None,
     command_id: str | None = None,
     group: str | None = None,
     icon: str | None = None,
@@ -430,7 +474,7 @@ def make_action_for_function(
     return Action(
         id=_id,
         title=_title,
-        tooltip=tooltip_from_func(f),
+        tooltip=tooltip or tooltip_from_func(f),
         callback=_utils.make_function_callback(
             f, command_id=_id, title=_title, run_async=run_async
         ),

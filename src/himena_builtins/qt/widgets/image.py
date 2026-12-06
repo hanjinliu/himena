@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 import math
-from typing import TYPE_CHECKING, Any, Callable, NamedTuple
-import warnings
-import dataclasses
+from typing import TYPE_CHECKING, Callable
 from qtpy import QtWidgets as QtW
 from qtpy import QtGui, QtCore
 from qtpy.QtCore import Qt
@@ -14,10 +12,10 @@ from superqt import ensure_main_thread, QToggleSwitch
 
 from himena.consts import StandardType
 from himena.standards import roi, model_meta
-from himena.qt._utils import drag_command, qsignal_blocker
+from himena.qt._utils import drag_command
 from himena.types import DropResult, Parametric, Size, WidgetDataModel
-from himena.plugins import validate_protocol, register_function
-from himena.widgets import set_status_tip
+from himena.plugins import validate_protocol, register_hidden_function
+from himena.widgets import set_status_tip, current_instance, show_tooltip
 from himena.data_wrappers import ArrayWrapper, wrap_array
 from himena_builtins.qt.widgets._image_components import (
     QImageGraphicsView,
@@ -29,14 +27,28 @@ from himena_builtins.qt.widgets._image_components import (
     QRoiCollection,
     from_standard_roi,
     MouseMode,
+    ChannelMode,
 )
 from himena_builtins.qt.widgets._dim_sliders import QDimsSlider
 from himena_builtins.qt.widgets._splitter import QSplitterHandle
 from himena_builtins.qt.widgets._shared import quick_min_max
+from himena_builtins._image_utils import (
+    ChannelInfo,
+    ImageTuple,
+    ImageViewConfigs,
+    channel_names as _channel_names,
+    force_int,
+    fourier_info as _fourier_info,
+    human_readable_size as _human_readable_size,
+    physical_info as _physical_info,
+    update_meta as _update_meta,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from himena.style import Theme
+
+    ComplexTransform = Callable[[NDArray[np.complexfloating]], NDArray[np.number]]
 
 
 class QImageViewBase(QtW.QSplitter):
@@ -77,6 +89,7 @@ class QImageViewBase(QtW.QSplitter):
         self._img_view.roi_added.connect(self._on_roi_added)
         self._img_view.roi_removed.connect(self._on_roi_removed)
         self._img_view.current_roi_updated.connect(self._emit_current_roi)
+        self._img_view.wheel_moved.connect(self._wheel_event)
         self._dims_slider.valueChanged.connect(self._slider_changed)
 
         self.addWidget(self._roi_col)
@@ -101,6 +114,9 @@ class QImageViewBase(QtW.QSplitter):
 
     def createHandle(self):
         return QSplitterHandle(self)
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(400, 400)
 
     @property
     def dims_slider(self) -> QDimsSlider:
@@ -144,7 +160,7 @@ class QImageViewBase(QtW.QSplitter):
             self._dims_slider.set_dimensions(arr.shape, meta0.axes, is_rgb=self._is_rgb)
         elif meta0.axes:
             self._dims_slider.set_axis_names([axis.name for axis in meta0.axes])
-        with qsignal_blocker(self._dims_slider):
+        with QtCore.QSignalBlocker(self._dims_slider):
             self._dims_slider.setValue(sl_0)
         axis_names = [meta0.axes[i].name for i in range(self._dims_slider.count())]
         self._roi_col._qroi_list = self._roi_col._qroi_list.coerce_dimensions(
@@ -170,7 +186,7 @@ class QImageViewBase(QtW.QSplitter):
         else:
             self._channel_axis = meta0.channel_axis
 
-        with qsignal_blocker(self._control):
+        with QtCore.QSignalBlocker(self._control):
             self._control.update_rgb_channel_dtype(
                 is_rgb=self._is_rgb,
                 nchannels=nchannels,
@@ -407,7 +423,8 @@ class QImageViewBase(QtW.QSplitter):
 
     @validate_protocol
     def size_hint(self) -> tuple[int, int]:
-        return 400, 400
+        hint = self.sizeHint()
+        return hint.width(), hint.height()
 
     @validate_protocol
     def is_editable(self) -> bool:
@@ -430,13 +447,13 @@ class QImageViewBase(QtW.QSplitter):
         if model.type == StandardType.ROIS:
             # dropping ROIs to concatenate to the current ROI list
             if isinstance(roi_list := model.value, roi.RoiListModel):
+                roi_list = roi_list.coerce_dimensions(self._dims_slider.axis_names())
                 self._roi_col.extend_from_standard_roi_list(roi_list)
                 self._update_rois()
             self._is_modified = True
             return DropResult(delete_input=False)
         elif model.type == StandardType.IMAGE_LABELS:
             raise NotImplementedError("Merging with labels is not implemented yet.")
-        return None
 
     @validate_protocol
     def widget_resized_callback(self, old: Size, new: Size):
@@ -454,7 +471,7 @@ class QImageViewBase(QtW.QSplitter):
         self.set_hover_info(self._default_hover_info())
 
     def _roi_visibility_changed(self, show_rois: bool):
-        with qsignal_blocker(self._roi_col):
+        with QtCore.QSignalBlocker(self._roi_col):
             self._roi_col._roi_visible_btn.setChecked(show_rois)
 
     def _update_image_visibility(self, visible: list[bool]):
@@ -543,6 +560,7 @@ class QImageViewBase(QtW.QSplitter):
             if not cur_img.visible:
                 self.set_hover_info(f"x={x:.1f}, y={y:.1f} (invisible)")
                 return
+
             intensity = cur_img.arr[int(y), int(x)]
             # NOTE: `intensity` could be an RGBA numpy array.
             if isinstance(intensity, np.ndarray) or self._arr.dtype.kind == "b":
@@ -563,18 +581,20 @@ class QImageViewBase(QtW.QSplitter):
                 yinfo = _fourier_info(ky, yaxis)
                 angle = math.degrees(math.atan2(ky, kx))
                 self.set_hover_info(
-                    f"kx={xinfo}, ky={yinfo}, theta={angle:.1f} value={_int}"
+                    f"kx={xinfo}, ky={yinfo}, theta={angle:.1f} value={_int}",
+                    pos,
                 )
             else:
                 xinfo = _physical_info(ix, xaxis)
                 yinfo = _physical_info(iy, yaxis)
-                self.set_hover_info(f"x={xinfo}, y={yinfo}, value={_int}")
+                self.set_hover_info(f"x={xinfo}, y={yinfo}, value={_int}", pos)
         else:
             self.set_hover_info(self._default_hover_info())
 
-    def set_hover_info(self, text: str):
+    def set_hover_info(self, text: str, pos: QtCore.QPointF | None = None):
         """Set the hover info text to the control widget."""
         self._control._hover_info.setText(text)
+        self._control._set_zoom_view(pos)
 
     def _default_hover_info(self) -> str:
         if self._arr is None:
@@ -583,25 +603,49 @@ class QImageViewBase(QtW.QSplitter):
         return f"{self._arr.shape}, {self._arr.dtype}, {_human_readable_size(nbytes)}"
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
-        if event is None or event.isAutoRepeat():
+        if event is None:
             return None
         _mods = event.modifiers()
         _key = event.key()
         view = self._img_view
         if _mods & Qt.KeyboardModifier.ControlModifier:
-            view.standard_ctrl_key_press(_key)
-        elif event.text() == "^":
-            self.handle(0).toggle()
+            if not event.isAutoRepeat():
+                if (
+                    event.text().isdigit()
+                    and isinstance(self._control, QImageViewControl)
+                    and self._control._chn_vis.has_channels()
+                    and self._control._chn_mode_combo.currentText() == ChannelMode.COMP
+                ):
+                    # toggle channel visibility
+                    _visible = self._control._chn_vis.check_states()
+                    ith = int(event.text()) - 1
+                    if 0 <= ith < len(_visible):
+                        _visible[ith] = not _visible[ith]
+                    elif ith == -1:
+                        _visible = [True] * len(_visible)
+                    self._control._chn_vis.set_check_states(_visible)
+                    self._update_image_visibility(_visible)
+                else:
+                    view.standard_ctrl_key_press(_key)
         else:
-            view.standard_key_press(_key, _mods & Qt.KeyboardModifier.ShiftModifier)
-        return None
+            if _key in _INCREMENT_MAP:
+                ui = current_instance()
+                for ith, sl in enumerate(self._dims_slider._sliders):
+                    if ui.keys.contains(f"{ith + 1}"):
+                        sl.increment_value(_INCREMENT_MAP[_key])
+            elif event.text() == "^":
+                if not event.isAutoRepeat():
+                    self.handle(0).toggle()
+            else:
+                if not event.isAutoRepeat():
+                    shift = _mods & Qt.KeyboardModifier.ShiftModifier
+                    view.standard_key_press(_key, shift)
 
     def keyReleaseEvent(self, event: QtGui.QKeyEvent | None) -> None:
         if event is None or event.isAutoRepeat():
-            return None
+            return
         if event.key() == Qt.Key.Key_Space:
             self._img_view.set_mode(self._img_view._last_mode_before_key_hold)
-        return None
 
     def _on_drag_roi_requested(self, indices: list[int]):
         nrois = len(indices)
@@ -614,11 +658,32 @@ class QImageViewBase(QtW.QSplitter):
             desc=f"{nrois} ROI{_s}",
         )
 
+    def _wheel_event(self, dy):
+        ui = current_instance()
+
+        for ith, sl in enumerate(self._dims_slider._sliders):
+            if ui.keys.contains(f"{ith + 1}"):
+                sl.increment_value(1 if dy > 0 else -1)
+                axes = self._dims_slider.to_dim_axes()
+                values = self._dims_slider.value()
+                txt = "\n".join(f"{a.name} = {v}" for a, v in zip(axes, values))
+                show_tooltip(txt, duration=0.4, behavior="until_move")
+                break
+        else:
+            # zoom in/out
+            factor = 1.1
+            if dy > 0:
+                zoom_factor = factor
+            else:
+                zoom_factor = 1 / factor
+            self._img_view.scale_and_update_handles(zoom_factor)
+            self._img_view._inform_scale()
+
 
 _COMMAND_ID = "builtins:select-image-rois"
 
 
-@register_function(menus=[], command_id=_COMMAND_ID)
+@register_hidden_function(command_id=_COMMAND_ID)
 def _select_image_rois(model: WidgetDataModel) -> Parametric:
     assert isinstance(meta := model.metadata, model_meta.ImageMeta)
     rois = meta.unwrap_rois()
@@ -658,6 +723,8 @@ class QImageView(QImageViewBase):
 
     ## Keyboard Shortcuts
 
+    #### Switch ROI Modes
+
     - `L`: Switch to Line ROI.
     - `Shift+L`: Switch to Segmented Line ROI.
     - `R`: Switch to Rectangle ROI.
@@ -671,6 +738,9 @@ class QImageView(QImageViewBase):
     - `Z`: Switch to Pan/Zoom Mode.
     - `Space`: Hold this key to temporarily switch to Pan/Zoom Mode.
     - `S`: Switch to Select Mode.
+
+    #### ROI Actions
+
     - `T`: Add current ROI to the ROI list.
     - `V`: Toggle visibility of all the added ROIs.
     - `Delete` / `Backspace`: Remove the current ROI.
@@ -679,6 +749,17 @@ class QImageView(QImageViewBase):
     - `Ctrl+C`: Copy the selected ROI.
     - `Ctrl+V`: Paste the copied ROI.
     - `Ctrl+D`: Duplicate the selected ROI.
+
+    #### Dimension Sliders
+
+    - `1+←`/`1+→`: Decrement/Increment the first dimension slider.
+    - `2+←`/`2+→`: Decrement/Increment the second dimension slider.
+    and so on.
+
+    #### View
+
+    - `Ctrl+↑`: Zoom in.
+    - `Ctrl+↓`: Zoom out.
 
     ## Drag and Drop
 
@@ -700,6 +781,7 @@ class QImageView(QImageViewBase):
         else:
             color = QtGui.QColor(255, 255, 255)
         self._roi_buttons._update_colors(color)
+        self._control._auto_cont_btn.update_theme(theme)
 
     @validate_protocol
     def update_configs(self, cfg: ImageViewConfigs):
@@ -743,7 +825,7 @@ class QImageView(QImageViewBase):
 
     def _set_image_slice(self, img: NDArray[np.number], channel: ChannelInfo):
         idx = channel.channel_index or 0
-        with qsignal_blocker(self._control._histogram):
+        with QtCore.QSignalBlocker(self._control._histogram):
             self._img_view.set_array(
                 idx,
                 channel.transform_image(
@@ -778,22 +860,20 @@ class QImageView(QImageViewBase):
         if self._channels is None:
             return
         images: list[NDArray[np.number] | None] = []
-        with qsignal_blocker(self._control._histogram):
+        with QtCore.QSignalBlocker(self._control._histogram):
             for i, (imtup, ch) in enumerate(zip(imgs, self._channels)):
                 if imtup.visible:
                     img = imtup.arr
                 else:
                     img = None
                 images.append(img)
-                self._img_view.set_array(
-                    i,
-                    ch.transform_image(
-                        img,
-                        complex_transform=self._control.complex_transform,
-                        is_rgb=self._is_rgb,
-                        is_gray=self._composite_state() == "Gray",
-                    ),
+                img_tr = ch.transform_image(
+                    img,
+                    complex_transform=self._control.complex_transform,
+                    is_rgb=self._is_rgb,
+                    is_gray=self._composite_state() == "Gray",
                 )
+                self._img_view.set_array(i, img_tr)
             ch_cur = self.current_channel()
             idx = ch_cur.channel_index or 0
             hist_arr_ref = imgs[idx].arr
@@ -807,6 +887,10 @@ class QImageView(QImageViewBase):
             )
             self._update_rois()
             self._img_view.set_image_blending([im.visible for im in imgs])
+
+            # if in the live auto-contrast mode, update contrast limits
+            if self._control._auto_cont_btn.live:
+                self._control._auto_contrast()
         self.images_changed.emit(images)
 
     def _clim_for_ith_channel(self, img_slices: list[ImageTuple], ith: int):
@@ -900,165 +984,11 @@ class QImageLabelView(QImageViewBase):
         self._current_image_slices = imgs
         if self._channels is None:
             return
+        opacity = self._get_opacity()
         for i, (imtup, ch) in enumerate(zip(imgs, self._channels)):
-            self._img_view.set_array(
-                i, ch.transform_labels(imtup.arr, opacity=self._get_opacity())
-            )
+            self._img_view.set_array(i, ch.transform_labels(imtup.arr, opacity=opacity))
         self._update_rois()
         self._img_view.set_image_blending([im.visible for im in imgs])
-
-
-@dataclasses.dataclass
-class ChannelInfo:
-    name: str
-    clim: tuple[float, float] = dataclasses.field(default=(0.0, 1.0))
-    colormap: Colormap = dataclasses.field(default_factory=lambda: Colormap("gray"))
-    channel_index: int | None = None
-
-    def transform_image(
-        self,
-        arr: NDArray[np.number] | None,
-        complex_transform: Callable[
-            [NDArray[np.complexfloating]], NDArray[np.number]
-        ] = np.abs,
-        is_rgb: bool = False,
-        is_gray: bool = False,
-    ) -> NDArray[np.uint8] | None:
-        """Convenience method to transform the array to a displayable RGBA image."""
-        if is_rgb:
-            return self.transform_image_rgb(arr, is_gray=is_gray)
-        else:
-            if is_gray:
-                return self.as_gray().transform_image(arr, complex_transform)
-            return self.transform_image_2d(arr, complex_transform)
-
-    def transform_labels(
-        self,
-        arr: NDArray[np.uint] | None,
-        opacity: float = 0.7,
-        period: int = 256,
-    ) -> NDArray[np.uint8] | None:
-        """Transform an uint array to a displayable RGBA image."""
-        if arr is None:
-            return None
-        mask_background = arr == 0
-        if arr.dtype == np.uint8:
-            # NOTE: arr % 256 raises OverflowError for arr.dtype == np.uint8.
-            arr_index = arr.copy()
-        else:
-            arr_index = np.empty(arr.shape, dtype=np.uint8)
-            np.mod(arr - 1, period, out=arr_index)
-        arr_index *= 109
-        arr_normed = self.colormap(arr_index, N=period, bytes=True)
-        arr_normed[:, :, 3] = int(255 * opacity)
-        arr_normed[mask_background] = 0
-        out = np.ascontiguousarray(arr_normed)
-        return out
-
-    def transform_image_2d(
-        self,
-        arr: NDArray[np.number] | None,
-        complex_transform: Callable[[NDArray[np.complexfloating]], NDArray[np.number]],
-    ) -> NDArray[np.uint8] | None:
-        """Transform the array to a displayable RGBA image."""
-        if arr is None:
-            return None
-        if arr.ndim == 3:
-            return arr  # RGB
-        cmin, cmax = self.clim
-        if arr.dtype.kind == "c":
-            arr = complex_transform(arr)
-        if arr.dtype.kind == "b":
-            false_color = (np.array(self.colormap(0.0).rgba) * 255).astype(np.uint8)
-            true_color = (np.array(self.colormap(1.0).rgba) * 255).astype(np.uint8)
-            arr_normed = np.where(arr[..., np.newaxis], true_color, false_color)
-        elif cmax > cmin:
-            arr = arr.clip(cmin, cmax)
-            arr_normed = (self.colormap((arr - cmin) / (cmax - cmin)) * 255).astype(
-                np.uint8
-            )
-        else:
-            color = np.array(self.colormap(0.5).rgba8, dtype=np.uint8)
-            arr_normed = np.empty(arr.shape + (4,), dtype=np.uint8)
-            arr_normed[:] = color[np.newaxis, np.newaxis]
-        out = np.ascontiguousarray(arr_normed)
-        assert out.dtype == np.uint8
-        return out
-
-    def transform_image_rgb(
-        self,
-        arr: NDArray[np.number] | None,
-        is_gray: bool = False,
-    ):
-        """Transform the RGBA array to a displayable RGBA image."""
-        if arr is None:
-            return None
-        cmin, cmax = self.clim
-        if cmax == cmin:
-            amp = 128
-        else:
-            amp = 255 / (cmax - cmin)
-        if is_gray:
-            # make a gray image
-            arr_gray = arr[..., 0] * 0.3 + arr[..., 1] * 0.59 + arr[..., 2] * 0.11
-            arr_gray = arr_gray.astype(np.uint8)
-            if arr.shape[2] == 4:
-                alpha = arr[..., 3]
-            else:
-                alpha = np.full(arr_gray.shape, 255, dtype=np.uint8)
-            arr = np.stack([arr_gray, arr_gray, arr_gray, alpha], axis=-1)
-        if (cmin, cmax) == (0, 255):
-            arr_normed = arr
-        else:
-            if arr.shape[2] == 3:
-                arr_normed = ((arr - cmin) * amp).clip(0, 255).astype(np.uint8)
-            else:
-                arr_normed = arr.copy()
-                if is_gray:
-                    sl = slice(None)
-                else:
-                    sl = (slice(None), slice(None), slice(None, 3))
-                arr_normed[sl] = ((arr[sl] - cmin) * amp).clip(0, 255).astype(np.uint8)
-        return arr_normed
-
-    def as_gray(self) -> ChannelInfo:
-        return ChannelInfo(
-            name=self.name,
-            clim=self.clim,
-            colormap=Colormap("gray"),
-            channel_index=self.channel_index,
-        )
-
-    @classmethod
-    def from_channel(
-        cls,
-        idx: int,
-        name: str,
-        channel: model_meta.ImageChannel,
-    ) -> ChannelInfo:
-        input_clim = channel.contrast_limits
-        if input_clim is None:
-            raise ValueError("Contrast limits are not set.")
-        if channel.colormap is None:
-            colormap = Colormap(f"cmap:{_DEFAULT_COLORMAPS[idx % 6]}")
-        else:
-            colormap = Colormap(channel.colormap)
-        return cls(
-            name=name,
-            channel_index=idx,
-            colormap=colormap,
-            clim=channel.contrast_limits,
-        )
-
-
-class ImageTuple(NamedTuple):
-    """A layer of image and its visibility."""
-
-    arr: NDArray[np.number]
-    visible: bool = True
-
-
-_DEFAULT_COLORMAPS = ["green", "magenta", "cyan", "yellow", "red", "blue"]
 
 
 def color_for_colormap(cmap: Colormap) -> QtGui.QColor:
@@ -1066,93 +996,9 @@ def color_for_colormap(cmap: Colormap) -> QtGui.QColor:
     return QtGui.QColor.fromRgbF(*cmap(0.5))
 
 
-def force_int(idx: Any) -> int:
-    if isinstance(idx, int):
-        return idx
-    if hasattr(idx, "__index__"):
-        return idx.__index__()
-    warnings.warn(f"Cannot convert {idx} to int, using 0 instead.")
-    return 0
-
-
-def _update_meta(meta0: model_meta.ImageMeta, meta: model_meta.ImageMeta):
-    if meta.rois:
-        meta0.rois = meta.rois
-    if meta.axes:
-        meta0.axes = meta.axes
-    if meta.is_rgb:
-        meta0.is_rgb = meta.is_rgb
-        meta0.interpolation = "linear"
-    if meta.channel_axis is not None:
-        meta0.channel_axis = meta.channel_axis
-    if meta.current_indices:
-        meta0.current_indices = meta.current_indices
-    if meta.channels:
-        meta0.channels = meta.channels
-    if meta.current_roi:
-        meta0.current_roi = meta.current_roi
-    if meta.unit is not None:
-        meta0.unit = meta.unit
-    if meta.interpolation:
-        meta0.interpolation = meta.interpolation
-    if meta.play_setting is not None:
-        meta0.play_setting = meta.play_setting
-    meta0.current_roi_index = meta.current_roi_index
-    meta0.skip_image_rerendering = meta.skip_image_rerendering
-    return None
-
-
-def _channel_names(meta: model_meta.ImageMeta, nchannels: int) -> list[str]:
-    if meta.channel_axis is None:
-        names = [""]
-    elif meta.axes is None:
-        names = [f"Ch-{i}" for i in range(nchannels)]
-    else:
-        names = [meta.axes[meta.channel_axis].get_label(i) for i in range(nchannels)]
-    return names
-
-
-def _physical_info(xpix: float, axis: model_meta.DimAxis) -> str:
-    xpos = xpix * axis.scale + axis.origin
-    digit = _digits_for_scale(axis.scale)
-    if axis.unit:
-        return f"{int(xpix)} ({xpos:.{digit}f} {axis.unit})"
-    else:
-        return f"{int(xpix)} ({xpos:.{digit}f})"
-
-
-def _fourier_info(kx: float, axis: model_meta.DimAxis) -> str:
-    if kx == 0:
-        wlen = float("inf")
-    else:
-        wlen = axis.scale / kx
-    digit = _digits_for_scale(axis.scale)
-    if axis.unit:
-        return f"{kx:.2f} ({wlen:.{digit}f} /c)"
-    else:
-        return f"{kx:.2f} ({wlen:.{digit}f} {axis.unit}/c)"
-
-
-def _digits_for_scale(scale: float) -> int:
-    if scale < 10:
-        return -math.floor(math.log10(scale)) + 1
-    else:
-        return 0
-
-
-# copied from `ndv`
-def _human_readable_size(nbytes: float) -> str:
-    units = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
-    for unit in units:
-        if nbytes < 1024:
-            return f"{nbytes:.2f}".rstrip("0").rstrip(".") + unit
-        nbytes /= 1024.0
-    return f"{nbytes:.2f}YB"  # In case nbytes is extremely large
-
-
-@dataclasses.dataclass
-class ImageViewConfigs:
-    default_stick_to_grid: bool = dataclasses.field(default=True)
-    roi_handle_size: int = dataclasses.field(default=5, metadata={"min": 1, "max": 10})
-    default_show_all: bool = dataclasses.field(default=True)
-    default_show_labels: bool = dataclasses.field(default=True)
+_INCREMENT_MAP = {
+    Qt.Key.Key_Left: -1,
+    Qt.Key.Key_Right: 1,
+    Qt.Key.Key_Home: -10,
+    Qt.Key.Key_End: 10,
+}

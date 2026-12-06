@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum, auto
 from io import StringIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Literal, Mapping
 from dataclasses import dataclass
 import numpy as np
@@ -16,17 +17,27 @@ from himena.qt._utils import get_main_window
 from himena.style import Theme
 from himena.types import WidgetDataModel
 from himena.standards.model_meta import TableMeta
-from himena.qt._qsvg import QColoredSVGIcon
 from himena.plugins import validate_protocol, config_field
-from himena_builtins._consts import ICON_PATH
 from himena_builtins.qt.widgets._table_components import (
     QTableBase,
     QSelectionRangeEdit,
     FLAGS,
     Editability,
+    QToolButtonGroup,
+)
+from himena_builtins.qt.widgets._shared import spacer_widget, index_contains
+from himena_builtins._table_utils import (
+    dict_to_array as _dict_to_array,
+    array_like_to_array as _array_like_to_array,
+    size_to_shrink as _size_to_shrink,
 )
 from himena.utils.collections import UndoRedoStack
-from himena.utils.misc import table_to_text
+from himena.utils import proxy
+
+if TYPE_CHECKING:
+    from himena.widgets import MainWindow
+
+    _Index = int | slice | NDArray[np.integer]
 
 
 class HeaderFormat(Enum):
@@ -52,7 +63,7 @@ class TableAction:
 class EditAction(TableAction):
     old: str | np.ndarray
     new: str | np.ndarray
-    index: tuple[int | slice, int | slice]
+    index: tuple[_Index, _Index]
 
     def invert(self) -> TableAction:
         return EditAction(self.new, self.old, self.index)
@@ -77,7 +88,7 @@ class ReshapeAction(TableAction):
         elif r_old < r_new and c_old < c_new:
             table.array_expand(r_new, c_new)
         elif r_old > r_new and c_old > c_new:
-            table.array_shrink(r_new, r_new)
+            table.array_shrink(r_new, c_new)
         else:
             raise ValueError(
                 f"This reshape ({self.old} -> {self.new}) is not supported."
@@ -138,6 +149,7 @@ class QStringArrayModel(QtCore.QAbstractTableModel):
         self._nrows, self._ncols = arr.shape
         self._is_original_array = True
         self._header_format = HeaderFormat.NumberZeroIndexed
+        self._proxy: proxy.TableProxy = proxy.IdentityProxy()
 
     @classmethod
     def empty(cls, parent: QSpreadsheet) -> QStringArrayModel:
@@ -194,17 +206,18 @@ class QStringArrayModel(QtCore.QAbstractTableModel):
         role: Qt.ItemDataRole = Qt.ItemDataRole.DisplayRole,
     ):
         if not index.isValid():
-            return QtCore.QVariant()
+            return None
         r, c = index.row(), index.column()
         if r >= self._arr.shape[0] or c >= self._arr.shape[1]:
-            return QtCore.QVariant()
+            return None
+        r1 = self._proxy.map(r)
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         if role == Qt.ItemDataRole.ToolTipRole:
-            return f"A[{r}, {c}] = {self._arr[r, c]}"
+            return f"A[{r1}, {c}] = {self._arr[r1, c]}"
         if role in [Qt.ItemDataRole.EditRole, Qt.ItemDataRole.DisplayRole]:
-            return str(self._arr[r, c])
-        return QtCore.QVariant()
+            return str(self._arr[r1, c])
+        return None
 
     def setData(self, index: QtCore.QModelIndex, value: Any, role: int = ...) -> bool:
         if role == Qt.ItemDataRole.EditRole:
@@ -220,7 +233,7 @@ class QStringArrayModel(QtCore.QAbstractTableModel):
         role: int = Qt.ItemDataRole.DisplayRole,
     ):
         if role != Qt.ItemDataRole.DisplayRole:
-            return QtCore.QVariant()
+            return None
         if self._header_format is HeaderFormat.NumberZeroIndexed:
             return str(section)
         elif self._header_format is HeaderFormat.NumberOneIndexed:
@@ -241,7 +254,8 @@ class QSpreadsheet(QTableBase):
     ## Basic Usage
 
     Moving, selecting, editing and copying/pasting cells are supported like many other
-    spreadsheet applications.
+    spreadsheet applications. Table can be sorted without changing the underlying data;
+    click the sort button in the control widget to enable sorting on the current column.
 
     ## Keyboard Shortcuts
 
@@ -271,8 +285,8 @@ class QSpreadsheet(QTableBase):
     __himena_display_name__ = "Built-in Spreadsheet Editor"
     HeaderFormat = HeaderFormat
 
-    def __init__(self):
-        QTableBase.__init__(self)
+    def __init__(self, ui: MainWindow):
+        QTableBase.__init__(self, ui)
         self.setEditTriggers(Editability.TRUE)
         self._control = None
         self._model_type = StandardType.TABLE
@@ -304,6 +318,13 @@ class QSpreadsheet(QTableBase):
             self.setModel(QStringArrayModel(table, self))
         else:
             self.model().set_array(table)
+
+        # if the model has a source, set the relative path checker
+        if isinstance(model.source, Path):
+            self.set_relative_path_checker(model.source.parent)
+        elif model.source is None:
+            self.set_relative_path_checker(None)
+
         sep: str | None = None
         if isinstance(meta := model.metadata, TableMeta):
             if meta.separator is not None:
@@ -335,7 +356,6 @@ class QSpreadsheet(QTableBase):
         self._model_type = model.type
         if ext := model.extension_default:
             self._extension_default = ext
-        return None
 
     @validate_protocol
     def to_model(self) -> WidgetDataModel[np.ndarray]:
@@ -394,9 +414,16 @@ class QSpreadsheet(QTableBase):
         if self._control:
             self._control.update_theme(theme)
 
+    def edit_cell(self, row: int, column: int, value: Any):
+        """Emulate editing a cell."""
+        mod = self.model()
+        idx = mod.index(row, column)
+        mod.setData(idx, str(value), Qt.ItemDataRole.EditRole)
+        self.model().dataChanged.emit(idx, idx, [Qt.ItemDataRole.EditRole])
+
     def array_update(
         self,
-        index: tuple[int | slice, int | slice],
+        index: tuple[_Index, _Index],
         value: str,
         *,
         record_undo: bool = True,
@@ -405,8 +432,10 @@ class QSpreadsheet(QTableBase):
         r, c = index
         arr = self.model()._arr
         _ud_old_shape = arr.shape
-        r_max = r.stop - 1 if isinstance(r, slice) else r
-        c_max = c.stop - 1 if isinstance(c, slice) else c
+
+        r1 = self._map_row_index(r)
+        r_max = _index_max(r1)
+        c_max = _index_max(c)
         if r_max >= arr.shape[0] or c_max >= arr.shape[1]:  # need expansion
             _ud_old_data = ""
             _ud_old_shape = arr.shape
@@ -415,16 +444,20 @@ class QSpreadsheet(QTableBase):
             _action_reshape = ReshapeAction(_ud_old_shape, _ud_new_shape)
             arr = self.model()._arr
         else:
-            if isinstance(r, slice) or isinstance(c, slice):
-                _ud_old_data = arr[r, c].copy()
-            else:
-                _ud_old_data = arr[r, c]
+            _ud_old_data = arr[r1, c]
+            if isinstance(_ud_old_data, np.ndarray):
+                _ud_old_data = _ud_old_data.copy()
             _action_reshape = None
         if self.model()._is_original_array:
             self.model()._arr = arr = arr.copy()
-        arr[r, c] = value
-        _ud_new_data = arr[r, c]
-        _action = EditAction(_ud_old_data, _ud_new_data, (r, c))
+        arr[r1, c] = value
+        # recalculate order
+        if isinstance(prx := self._table_proxy(), proxy.SortProxy) and index_contains(
+            prx.index, c
+        ):
+            self._recalculate_proxy()
+        _ud_new_data = arr[r1, c]
+        _action = EditAction(_ud_old_data, _ud_new_data, (r1, c))
         if _action_reshape is not None:
             _action = ActionGroup([_action_reshape, _action])
         if record_undo:
@@ -443,6 +476,9 @@ class QSpreadsheet(QTableBase):
         )
         self.model().set_array(new_arr, is_original=False)
         self._control.update_for_table(self)
+        # process sort proxy if row count changed
+        if nr0 != nr:
+            self._recalculate_proxy()
         self.update()
 
     def array_shrink(self, nr: int, nc: int):
@@ -450,6 +486,13 @@ class QSpreadsheet(QTableBase):
         # slicing returns the view of the array, so it should be marked as original.
         self.model().set_array(self.model()._arr[:nr, :nc], is_original=True)
         self._control.update_for_table(self)
+        # process sort proxy
+        if isinstance(prx := self._table_proxy, proxy.SortProxy):
+            if prx.index >= nc:
+                # the column on which sorting is based is removed, reset proxy
+                self.model()._proxy = proxy.IdentityProxy()
+            else:
+                self._recalculate_proxy()
         self.update()
 
     def array_insert(
@@ -461,6 +504,8 @@ class QSpreadsheet(QTableBase):
         record_undo: bool = True,
     ) -> None:
         """Insert an empty array at the given index."""
+        if axis == 0:
+            index = self._table_proxy().map(index)
         self.model().set_array(
             np.insert(
                 self.model()._arr,
@@ -470,6 +515,13 @@ class QSpreadsheet(QTableBase):
             ),
             is_original=False,
         )
+        if axis == 0:
+            self._recalculate_proxy()
+        elif (
+            isinstance(prx := self._table_proxy(), proxy.SortProxy)
+            and index <= prx.index
+        ):
+            prx._index += 1
         if record_undo:
             self._undo_stack.push(InsertAction(index, axis, values))
         self.update()
@@ -482,10 +534,13 @@ class QSpreadsheet(QTableBase):
         record_undo: bool = True,
     ):
         """Remove the array at the given index."""
+        if axis == 0:
+            indices = [self._table_proxy().map(idx) for idx in indices]
+        else:
+            indices = list(indices)
         # Make action group that remove the row/column one by one. Here, indices may be
         # out of range, as this widget is a spreadsheet.
         size_of_axis = self.model()._arr.shape[axis]
-        indices = list(indices)
         _action = ActionGroup(
             [
                 RemoveAction(idx, axis, self.model()._arr[_sl(idx, axis)].copy())
@@ -495,8 +550,17 @@ class QSpreadsheet(QTableBase):
         )
         # Update the underlying array data and redraw the table.
         self.model().set_array(
-            np.delete(self.model()._arr, list(indices), axis=axis), is_original=False
+            np.delete(self.model()._arr, indices, axis=axis), is_original=False
         )
+        if axis == 0:
+            self._recalculate_proxy()
+        if axis == 1 and isinstance(prx := self._table_proxy(), proxy.SortProxy):
+            if prx.index in indices:
+                # the column on which sorting is based is removed, reset proxy
+                self.model()._proxy = proxy.IdentityProxy()
+            else:
+                n_removed_before = sum(1 for i in indices if i < prx.index)
+                prx._index -= n_removed_before
         self.update()
         # Record the action if necessary.
         if record_undo:
@@ -514,10 +578,13 @@ class QSpreadsheet(QTableBase):
             action.apply(self)
             self.update()
 
+    def _table_proxy(self) -> proxy.TableProxy:
+        return self.model()._proxy
+
     def _make_context_menu(self):
         menu = QtW.QMenu(self)
         menu.addAction("Cut", self._cut_and_copy_to_clipboard)
-        menu.addAction("Copy", self._copy_to_clipboard)
+        menu.addAction("Copy", self._copy_as_tsv)
         copy_as_menu = menu.addMenu("Copy As ...")
         copy_as_menu.addAction("CSV", self._copy_as_csv)
         copy_as_menu.addAction("Markdown", self._copy_as_markdown)
@@ -537,30 +604,26 @@ class QSpreadsheet(QTableBase):
         return menu
 
     def _cut_and_copy_to_clipboard(self):
-        self._copy_to_clipboard()
+        self._copy_as_tsv()
         self._delete_selection()
 
-    def _copy_to_clipboard(self, format="TSV"):
-        sels = self._selection_model.ranges
-        if len(sels) != 1:
-            return
-        sel = sels[0]
-        values = self.model()._arr[sel]
-        if values.size > 0:
-            string = table_to_text(values, format=format)[0]
-            QtW.QApplication.clipboard().setText(string)
+    def _copy_as_tsv(self):
+        self._run_exec_action("builtins:table:copy-as-tsv")
 
     def _copy_as_csv(self):
-        return self._copy_to_clipboard("CSV")
+        self._run_exec_action("builtins:table:copy-as-csv")
 
     def _copy_as_markdown(self):
-        return self._copy_to_clipboard("Markdown")
+        self._run_exec_action("builtins:table:copy-as-markdown")
 
     def _copy_as_html(self):
-        return self._copy_to_clipboard("HTML")
+        self._run_exec_action("builtins:table:copy-as-html")
 
     def _copy_as_rst(self):
-        return self._copy_to_clipboard("rST")
+        self._run_exec_action("builtins:table:copy-as-rst")
+
+    def _run_exec_action(self, command_id: str):
+        self._ui.exec_action(command_id, model_context=self.to_model())
 
     def _paste_from_clipboard(self):
         text = QtW.QApplication.clipboard().text()
@@ -588,7 +651,7 @@ class QSpreadsheet(QTableBase):
         self._undo_stack.push(_action)
 
     def _paste_array(self, arr_paste: np.ndarray) -> tuple[slice, slice, np.ndarray]:
-        """Update the array and return the pasteed range and old data."""
+        """Update the array and return the pasted range and old data."""
         arr = self.model()._arr
         # paste in the text
         rng = self._selection_model.get_single_range()
@@ -597,7 +660,8 @@ class QSpreadsheet(QTableBase):
         lc = max(arr_paste.shape[1], rng[1].stop - rng[1].start)
 
         # expand the table if necessary
-        expanded = False
+        r_expanded = False
+        c_expanded = False
         if (row0 + lr) > arr.shape[0]:
             arr = np.pad(
                 arr,
@@ -605,7 +669,7 @@ class QSpreadsheet(QTableBase):
                 mode="constant",
                 constant_values="",
             )
-            expanded = True
+            r_expanded = True
         if (col0 + lc) > arr.shape[1]:
             arr = np.pad(
                 arr,
@@ -613,19 +677,28 @@ class QSpreadsheet(QTableBase):
                 mode="constant",
                 constant_values="",
             )
-            expanded = True
-        if not expanded:
+            c_expanded = True
+        if not r_expanded and not c_expanded:
             arr = arr.copy()
         # paste the data
-        target_slice = (slice(row0, row0 + lr), slice(col0, col0 + lc))
-        old_data = arr[target_slice].copy()
-        arr[target_slice] = arr_paste
+        target_r = slice(row0, row0 + lr)
+        target_r1 = self._map_row_index(target_r)
+        target_c = slice(col0, col0 + lc)
+
+        old_data = arr[target_r1, target_c].copy()
+        arr[target_r1, target_c] = arr_paste
         self.model().set_array(arr, is_original=False)
 
+        # update proxy length and/or recalculate order
+        if isinstance(prx := self._table_proxy(), proxy.SortProxy) and (
+            r_expanded or index_contains(prx.index, target_c)
+        ):
+            self._recalculate_proxy()
+
         # select what was just pasted
-        self._selection_model.set_ranges([target_slice])
+        self._selection_model.set_ranges([(target_r, target_c)])
         self.update()
-        return target_slice + (old_data,)
+        return target_r1, target_c, old_data
 
     def _delete_selection(self):
         _actions = []
@@ -633,11 +706,13 @@ class QSpreadsheet(QTableBase):
         arr = self.model()._arr
         # replace all the selected cells with empty strings.
         for sel in self._selection_model.ranges:
-            old_array = arr[sel].copy()
+            r, c = sel
+            r1 = self._map_row_index(r)
+            old_array = arr[r1, c].copy()
             new_array = np.zeros_like(old_array)
             _actions.append(EditAction(old_array, new_array, sel))
-            arr[sel] = ""
-            if sel[0].stop == arr.shape[0] or sel[1].stop == arr.shape[1]:
+            arr[r1, c] = ""
+            if _index_max(r1) + 1 == arr.shape[0] or c.stop == arr.shape[1]:
                 _maybe_empty_edges = True
         # if this deletion makes the array edges empty, array should be shrunk.
         if _maybe_empty_edges:
@@ -649,6 +724,45 @@ class QSpreadsheet(QTableBase):
                 _actions.append(ReshapeAction(arr_nchars.shape, (size_0, size_1)))
         self.update()
         self._undo_stack.push(ActionGroup(_actions))
+
+    def _recalculate_proxy(self):
+        if isinstance(prx := self._table_proxy(), proxy.SortProxy):
+            self.model()._proxy = prx.from_array(
+                prx.index, self.model()._arr, ascending=prx.ascending
+            )
+
+    def _map_row_index(self, r: _Index):
+        if isinstance(prx := self._table_proxy(), proxy.SortProxy):
+            if isinstance(r, slice):
+                r1 = prx.map(np.arange(r.start, r.stop))
+            else:
+                r1 = prx.map(r)
+        else:
+            r1 = r
+        return r1
+
+    def _auto_resize_columns(self):
+        """Only resize columns relevant to the array to fit their contents."""
+        for i in range(self.model()._arr.shape[1]):
+            self.resizeColumnToContents(i)
+
+    def _sort_table_by_column(self):
+        """Sort the table by the current column."""
+        if selected_cols := self._get_selected_cols():
+            c = min(selected_cols)
+            model = self.model()
+            if isinstance(model._proxy, proxy.IdentityProxy):
+                model._proxy = proxy.SortProxy.from_array(c, model._arr)
+            elif isinstance(pxy := model._proxy, proxy.SortProxy):
+                if c != pxy.index:
+                    model._proxy = proxy.SortProxy.from_array(c, model._arr)
+                elif pxy._ascending:
+                    model._proxy = pxy.switch_ascending()
+                else:
+                    model._proxy = proxy.IdentityProxy()
+            else:
+                model._proxy = proxy.IdentityProxy()
+            self.update()
 
     def _insert_row_below(self):
         """Insert a row below the current selection."""
@@ -675,9 +789,7 @@ class QSpreadsheet(QTableBase):
 
     def _remove_selected_columns(self):
         """Remove the selected columns."""
-        selected_cols = set[int]()
-        for sel in self._selection_model.ranges:
-            selected_cols.update(range(sel[1].start, sel[1].stop))
+        selected_cols = self._get_selected_cols()
         self.array_delete(selected_cols, axis=1)
 
     def _measure(self):
@@ -685,26 +797,26 @@ class QSpreadsheet(QTableBase):
         ui.exec_action("builtins:table:measure-selection")
 
     def keyPressEvent(self, e: QtGui.QKeyEvent):
-        _Ctrl = QtCore.Qt.KeyboardModifier.ControlModifier
-        if e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_C:
-            return self._copy_to_clipboard()
-        elif e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_V:
+        _ctrl = e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier
+        if _ctrl and e.key() == QtCore.Qt.Key.Key_C:
+            return self._copy_as_tsv()
+        elif _ctrl and e.key() == QtCore.Qt.Key.Key_V:
             return self._paste_from_clipboard()
-        elif e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_X:
+        elif _ctrl and e.key() == QtCore.Qt.Key.Key_X:
             return self._cut_and_copy_to_clipboard()
         elif e.key() in (QtCore.Qt.Key.Key_Delete, QtCore.Qt.Key.Key_Backspace):
             return self._delete_selection()
-        elif e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_F:
+        elif _ctrl and e.key() == QtCore.Qt.Key.Key_F:
             self._find_string()
             return
-        elif e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_Z:
+        elif _ctrl and e.key() == QtCore.Qt.Key.Key_Z:
             self.undo()
             return
-        elif e.modifiers() & _Ctrl and e.key() == QtCore.Qt.Key.Key_Y:
+        elif _ctrl and e.key() == QtCore.Qt.Key.Key_Y:
             self.redo()
             return
         elif (
-            (not (e.modifiers() & _Ctrl))
+            (not _ctrl)
             and (
                 e.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier
                 or e.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier
@@ -720,49 +832,105 @@ class QSpreadsheet(QTableBase):
                 return
         return super().keyPressEvent(e)
 
+    def _ctrl_move(self, key):
+        r, c = self._selection_model.current_index
+        if r < 0 or c < 0:
+            return super()._ctrl_move(key)
+        arr = self.model()._arr
+        if key == Qt.Key.Key_Up:
+            is_change_point = _detect_edge_neg(arr[:r, c])
+            if is_change_point.size > 0:
+                dr = is_change_point[0] - r + 1
+            else:
+                dr = -BIG_NUM
+            dc = 0
+        elif key == Qt.Key.Key_Down:
+            is_change_point = _detect_edge_pos(arr[r + 1 :, c])
+            if is_change_point.size > 0:
+                dr = is_change_point[-1] + 1
+            else:
+                dr = BIG_NUM
+            dc = 0
+        elif key == Qt.Key.Key_Left:
+            is_change_point = _detect_edge_neg(arr[r, :c])
+            if is_change_point.size > 0:
+                dc = is_change_point[0] - c + 1
+            else:
+                dc = -BIG_NUM
+            dr = 0
+        elif key == Qt.Key.Key_Right:
+            is_change_point = _detect_edge_pos(arr[r, c + 1 :])
+            if is_change_point.size > 0:
+                dc = is_change_point[-1] + 1
+            else:
+                dc = BIG_NUM
+            dr = 0
+        else:  # pragma: no cover
+            raise RuntimeError(f"Invalid key for ctrl_move: {key}")
+        return dr, dc
+
     if TYPE_CHECKING:
 
         def model(self) -> QStringArrayModel: ...
 
 
+def _detect_edge_neg(arr1d):
+    return np.where(np.diff((arr1d == "").astype(np.int8)) < 0)[0]
+
+
+def _detect_edge_pos(arr1d):
+    return np.where(np.diff((arr1d == "").astype(np.int8)) > 0)[0]
+
+
+BIG_NUM = 99999999
 _R_CENTER = QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
 
 
 class QTableControl(QtW.QWidget):
+    """Control widget for QSpreadsheet."""
+
     def __init__(self, table: QSpreadsheet):
         super().__init__()
         layout = QtW.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setAlignment(_R_CENTER)
+        layout.setSpacing(2)
         self._info_label = QtW.QLabel("")
         self._info_label.setAlignment(_R_CENTER)
 
         # toolbuttons
         groupbox_ins = QToolButtonGroup(self)
         groupbox_rem = QToolButtonGroup(self)
-        _btn_ins = groupbox_ins.add_widgets(
-            _tool_btn(table._insert_row_above, "row_insert_top"),
-            _tool_btn(table._insert_row_below, "row_insert_bottom"),
-            _tool_btn(table._insert_column_left, "col_insert_left"),
-            _tool_btn(table._insert_column_right, "col_insert_right"),
-        )
-        _btn_rem = groupbox_rem.add_widgets(
-            _tool_btn(table._remove_selected_rows, "row_remove"),
-            _tool_btn(table._remove_selected_columns, "col_remove"),
-        )
-        self._tool_buttons: list[QtW.QToolButton] = _btn_ins + _btn_rem
-        self._separator_label = QtW.QLabel()
+        groupbox_other = QToolButtonGroup(self)
+
+        self._tool_buttons = [
+            groupbox_ins.add_tool_button(table._insert_row_above, "row_insert_top"),
+            groupbox_ins.add_tool_button(table._insert_row_below, "row_insert_bottom"),
+            groupbox_ins.add_tool_button(table._insert_column_left, "col_insert_left"),
+            groupbox_ins.add_tool_button(
+                table._insert_column_right, "col_insert_right"
+            ),
+            groupbox_rem.add_tool_button(table._remove_selected_rows, "row_remove"),
+            groupbox_rem.add_tool_button(table._remove_selected_columns, "col_remove"),
+            groupbox_other.add_tool_button(table._auto_resize_columns, "resize_col"),
+            groupbox_other.add_tool_button(table._sort_table_by_column, "sort_table"),
+        ]
+        self._separator_label = QtW.QToolButton()
+        self._separator_label.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+
+        @self._separator_label.clicked.connect
+        def _on_click():
+            table._ui.exec_action("builtins:table:change-separator")
+
         self._separator: str | None = None
 
-        empty = QtW.QWidget()
-        empty.setSizePolicy(
-            QtW.QSizePolicy.Policy.Expanding, QtW.QSizePolicy.Policy.Preferred
-        )
-        layout.addWidget(empty)  # empty space
+        layout.addWidget(spacer_widget())
         layout.addWidget(self._info_label)
+        layout.addWidget(QtW.QLabel("|"))
         layout.addWidget(self._separator_label)
         layout.addWidget(groupbox_ins)
         layout.addWidget(groupbox_rem)
+        layout.addWidget(groupbox_other)
         layout.addWidget(QSelectionRangeEdit(table))
 
     def update_for_table(self, table: QSpreadsheet):
@@ -771,10 +939,8 @@ class QTableControl(QtW.QWidget):
 
     def update_theme(self, theme: Theme):
         """Update the theme of the control."""
-        color = theme.foreground
         for btn in self._tool_buttons:
-            icon_path = btn.property("icon_path")
-            btn.setIcon(QColoredSVGIcon.fromfile(icon_path, color))
+            btn.update_theme(theme)
 
 
 def _sl(idx: int, axis: Literal[0, 1]) -> tuple:
@@ -784,38 +950,13 @@ def _sl(idx: int, axis: Literal[0, 1]) -> tuple:
         return slice(None), idx
 
 
-def _tool_btn(callback, icon: str) -> QtW.QToolButton:
-    """Create a tool button with the given icon and callback."""
-    btn = QtW.QToolButton()
-    icon_path = ICON_PATH / f"{icon}.svg"
-    btn.setProperty("icon_path", icon_path)
-    btn.setToolTip(callback.__doc__)
-    btn.clicked.connect(callback)
-    return btn
-
-
-class QToolButtonGroup(QtW.QGroupBox):
-    """A group of tool buttons with a horizontal layout."""
-
-    def __init__(self, parent: QtW.QWidget | None = None):
-        super().__init__(parent)
-        self.setStyleSheet("QToolButtonGroup {margin: 0px;}")
-        self.setLayout(QtW.QHBoxLayout(self))
-        self.layout().setContentsMargins(0, 0, 0, 0)
-
-        inner = QtW.QWidget()
-        inner_layout = QtW.QHBoxLayout(inner)
-        self.setContentsMargins(0, 0, 0, 0)
-        inner_layout.setContentsMargins(0, 0, 0, 0)
-        inner_layout.setSpacing(1)
-        self._inner_layout = inner_layout
-        self.layout().addWidget(inner)
-
-    def add_widgets(self, *widgets: QtW.QWidget):
-        """Add a widget to the group."""
-        for widget in widgets:
-            self._inner_layout.addWidget(widget)
-        return widgets
+def _index_max(r: _Index) -> int:
+    if isinstance(r, slice):
+        return r.stop - 1
+    elif isinstance(r, np.ndarray):
+        return r.max()
+    else:
+        return r
 
 
 ORD_A = ord("A")
@@ -861,38 +1002,6 @@ def char_arange(start: int, stop: int | None = None):
         return np.array(LONGEST[start:stop], dtype="<U4")
     LONGEST = np.append(LONGEST, np.fromiter(_iter_char(nmax, stop), dtype="<U4"))
     return LONGEST[start:].copy()
-
-
-def _dict_to_array(value: dict[str, str]) -> np.ndarray:
-    keys = list(value.keys())
-    values = list(value.values())
-    max_column_length = max(len(k) for k in values)
-    arr = np.zeros((max_column_length + 1, len(keys)), dtype=np.dtypes.StringDType())
-    arr[0, :] = keys
-    for i, column in enumerate(values):
-        arr[1:, i] = column
-    return arr
-
-
-def _array_like_to_array(value) -> np.ndarray:
-    table = np.asarray(value, dtype=np.dtypes.StringDType())
-    if table.ndim < 2:
-        table = table.reshape(-1, 1)
-    return table
-
-
-def _size_to_shrink(proj: NDArray[np.intp]) -> int:
-    """Determine the number of rows/columns array should be shrunk to.
-
-    >>> _num_to_shrink(np.array([4, 3, 0, 0]))  # 2
-    >>> _num_to_shrink(np.array([4, 3, 6, 0]))  # 3
-    >>> _num_to_shrink(np.array([4, 3]))  # 2
-    """
-    _len = proj.size
-    for i in range(_len - 1, -1, -1):
-        if proj[i] != 0:
-            return i + 1
-    return _len
 
 
 @dataclass

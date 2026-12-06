@@ -1,4 +1,5 @@
 from dataclasses import field, MISSING
+from pathlib import Path
 from typing import Any
 
 
@@ -42,3 +43,17 @@ def config_field(
         compare=False,
         metadata=metadata,
     )
+
+
+def plugin_data_dir(plugin_name: str) -> Path:
+    """Get the data directory for plugins.
+
+    This is a convenience function that provides a standard location for storing
+    plugin-specific data files. The directory structure is up to the plugin developer,
+    thus himena application does not recognize any of the contents.
+    """
+    from himena.profile import data_dir
+
+    out = data_dir() / "plugins" / plugin_name
+    out.mkdir(parents=True, exist_ok=True)
+    return out

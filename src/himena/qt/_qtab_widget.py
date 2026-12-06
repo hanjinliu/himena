@@ -19,6 +19,8 @@ from himena.workflow._reader import ReaderMethod
 
 
 class QCloseTabToolButton(QtW.QToolButton):
+    """Tool button shown on each tab for closing the tab."""
+
     def __init__(self, area: QSubWindowArea):
         super().__init__()
         self._subwindow_area = area
@@ -33,8 +35,8 @@ class QCloseTabToolButton(QtW.QToolButton):
         tab_widget = main._backend_main_window._tab_widget
         for i in range(tab_widget.count()):
             if tab_widget.widget_area(i) is self._subwindow_area:
-                tab_widget.setCurrentIndex(i)
-                main.exec_action("close-tab")
+                main.exec_action("close-tab", user_context={"current_index": i})
+                return
 
 
 class QTabBar(QtW.QTabBar):
@@ -47,6 +49,7 @@ class QTabBar(QtW.QTabBar):
 
         # "new tab" button
         tb = QtW.QToolButton()
+        tb.setCursor(Qt.CursorShape.PointingHandCursor)
         tb.setParent(parent)
         tb.setText("+")
         tb.setFont(QtGui.QFont(MonospaceFontFamily, 12, 15))
@@ -56,6 +59,10 @@ class QTabBar(QtW.QTabBar):
         tb.hide()
         self._plus_btn = tb
         self._plus_btn.setFixedHeight(18)
+
+        # Enable tab reordering by drag. Tabs are referred by their hash, not their
+        # indices in ui.tabs, so reordering is safe.
+        self.setMovable(True)
 
     def dragEnterEvent(self, e: QtGui.QDragEnterEvent) -> None:
         e.accept()
@@ -71,7 +78,6 @@ class QTabBar(QtW.QTabBar):
             model = model.data_model()
             main = get_main_window(self)
             main.tabs[index].add_data_model(model)
-        return None
 
     def resizeEvent(self, a0):
         super().resizeEvent(a0)
@@ -89,11 +95,10 @@ class QTabBar(QtW.QTabBar):
         """Move the "+" button to the right of the last tab."""
         if self.tab_widget()._is_startup_only():
             self._plus_btn.hide()
-            return None
-        size = self.width()
-        self._plus_btn.move(size + 4, 1)
-        self._plus_btn.show()
-        return None
+        else:
+            size = self.width()
+            self._plus_btn.move(size + 4, 1)
+            self._plus_btn.show()
 
     def _process_drop_event(self, sub: QSubWindow, target_index: int) -> None:
         # this is needed to initialize the drag state
@@ -112,7 +117,6 @@ class QTabBar(QtW.QTabBar):
             drag.setMimeData(mime_data)
             drag.setPixmap(area._pixmap_resized(QtCore.QSize(150, 150)))
             return drag
-        return None
 
     def mousePressEvent(self, event: QtGui.QMouseEvent):
         self._pressed_pos = event.pos()
@@ -121,7 +125,7 @@ class QTabBar(QtW.QTabBar):
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 if drag := self._prep_drag(i_tab):
                     drag.exec()
-        return None
+        return super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent):
         i_tab_released = self.tabAt(event.pos())
@@ -139,6 +143,7 @@ class QTabWidget(QtW.QTabWidget):
 
     activeWindowChanged = QtCore.Signal(bool)  # True if a window is active
     resized = QtCore.Signal()
+    renamed = QtCore.Signal(int, str)  # index, new name
 
     def __init__(self):
         super().__init__()
@@ -162,6 +167,10 @@ class QTabWidget(QtW.QTabWidget):
     def _init_startup(self):
         self._startup_widget = QStartupWidget(self)
         self._add_startup_widget()
+
+    def setTabText(self, index, a1):
+        super().setTabText(index, a1)
+        self.renamed.emit(index, a1)
 
     def add_tab_area(self, tab_name: str | None = None) -> QSubWindowArea:
         """Add a new tab with a sub-window area.
@@ -189,10 +198,14 @@ class QTabWidget(QtW.QTabWidget):
     def remove_tab_area(self, index: int) -> None:
         if self._is_startup_only():
             raise ValueError("No tab in the tab widget.")
+        if area := self.widget_area(index):
+            area._prepare_close()
         self.removeTab(index)
+        if area is not None:
+            # NOTE: removeTab() does not delete the page widget
+            area.deleteLater()
         if self.count() == 0:
             self._add_startup_widget()
-        return None
 
     def _subwindow_activated(self, win: QSubWindow | None) -> None:
         if win is not None:
@@ -212,9 +225,12 @@ class QTabWidget(QtW.QTabWidget):
     def _on_current_changed(self, index: int) -> None:
         """When the current tab index changed."""
         if widget := self.widget_area(index):
-            has_active_subwindow = any(
-                win.is_current() for win in widget.subWindowList()
-            )
+            subwindows = widget.subWindowList()
+            if len(subwindows) == 1 and subwindows[0].is_single_window_mode():
+                # closing tabs sometimes leaves the single window tab un-focused
+                subwindows[0].setFocus()
+                subwindows[0].set_is_current(True)
+            has_active_subwindow = any(win.is_current() for win in subwindows)
             self.activeWindowChanged.emit(has_active_subwindow)
 
     def _repolish(self, subwindow_focused: bool = True) -> None:
@@ -224,7 +240,7 @@ class QTabWidget(QtW.QTabWidget):
                 cur = area.currentSubWindow()
             else:
                 cur = None
-            for i, win in enumerate(wins):
+            for win in wins:
                 win.set_is_current(win == cur)
 
     def dragEnterEvent(self, e: QtGui.QDragEnterEvent) -> None:
@@ -247,22 +263,31 @@ class QTabWidget(QtW.QTabWidget):
             # dropped on the tabbar outside the existing tabs
             if isinstance(src := event.source(), QSubWindow):
                 self._tabbar._process_drop_event(src, -1)
+            elif model := _drag.drop():
+                self._process_subwindow_drop(model, drop_pos, target_area=None)
+            elif mime_data.hasUrls():
+                plugin = (
+                    mime_data.data("text/himena-open-plugin").data().decode() or None
+                )
+                self._process_file_url_drop(
+                    mime_data.urls(),
+                    plugin=plugin,
+                    target_area=self.current_widget_area(),
+                )
+        elif isinstance(win := event.source(), QSubWindow):
+            # subwindow dragged and dropped without changing tabs
+            if win in self.current_widget_area().subWindowList():
+                event.ignore()
+            return super().dropEvent(event)
         elif model := _drag.drop():
-            if (
-                isinstance(src := event.source(), QSubWindow)
-                and src in self.current_widget_area().subWindowList()
-            ):
-                # subwindow dropped in the same tab
-                pass
-            else:
-                self._process_subwindow_drop(model, drop_pos)
+            self._process_subwindow_drop(
+                model, drop_pos, target_area=self.current_widget_area()
+            )
         elif mime_data.hasUrls():
-            if isinstance(win := event.source(), QSubWindow):
-                # subwindow dragged and dropped without changing tabs
-                if win in self.current_widget_area().subWindowList():
-                    event.ignore()
-                return super().dropEvent(event)
-            self._process_file_url_drop(mime_data.urls())
+            plugin = mime_data.data("text/himena-open-plugin").data().decode() or None
+            self._process_file_url_drop(
+                mime_data.urls(), plugin=plugin, target_area=self.current_widget_area()
+            )
         elif callable(rfm := getattr(mime_data.parent(), "readers_from_mime", None)):
             readers = rfm(mime_data)
             worker = self._read_one_by_one(readers)
@@ -272,17 +297,35 @@ class QTabWidget(QtW.QTabWidget):
         return super().dropEvent(event)
 
     def _process_subwindow_drop(
-        self, drag_model: DragDataModel, drop_pos: QtCore.QPoint
+        self,
+        drag_model: DragDataModel,
+        drop_pos: QtCore.QPoint,
+        target_area: QSubWindowArea | None = None,
     ) -> None:
         ui = get_main_window(self)
         model = drag_model.data_model()
-        model.window_rect_override = lambda s: _center_title_bar_on(s, drop_pos)
-        ui.add_data_model(model)
+        model = model.use_subwindow(lambda s: _center_title_bar_on(s, drop_pos))
+        if (
+            target_area is None
+            or (tab := ui.tabs._get_by_hash(target_area)) is None
+            or not tab.is_alive
+        ):
+            ui.add_data_model(model)
+        else:
+            tab.add_data_model(model)
 
-    def _process_file_url_drop(self, urls: list[QtCore.QUrl]) -> None:
+    def _process_file_url_drop(
+        self,
+        urls: list[QtCore.QUrl],
+        plugin: str | None = None,
+        target_area: QSubWindowArea | None = None,
+    ) -> None:
         ui = get_main_window(self)
         paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
-        future = ui.read_files_async(paths)
+        tab = None
+        if target_area is not None:
+            tab = ui.tabs._get_by_hash(target_area)
+        future = ui.read_files_async(paths, plugin=plugin, tab=tab)
         ui._backend_main_window._add_job_progress(future, "Reading files")
         ui.model_app.injection_store.process(future)
 
@@ -302,7 +345,6 @@ class QTabWidget(QtW.QTabWidget):
         super().resizeEvent(a0)
         self.resized.emit()
         self._tabbar.setMaximumWidth(self.width() - 22)
-        return None
 
     @thread_worker
     def _read_one_by_one(self, readers: list[ReaderMethod]):
@@ -350,7 +392,6 @@ class QStartupWidget(QtW.QWidget):
         _layout.setStretch(1, 2)
 
         self._add_buttons(_layout_top, MenuId.STARTUP)
-        return None
 
     def _make_button(self, command_id: str, app: Application) -> QClickableLabel:
         def callback():

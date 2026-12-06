@@ -1,4 +1,4 @@
-__version__ = "0.0.15"
+__version__ = "0.3.1"
 __author__ = "Hanjin Liu"
 
 from typing import TYPE_CHECKING
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 def __getattr__(name: str):
     if name == "plotting":
+        # This is a shortcut, not deprecated
         from himena.standards import plotting
 
         return plotting

@@ -6,8 +6,8 @@ import shutil
 from typing import TYPE_CHECKING
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 from himena import _drag
+from himena.plugins import get_global_config
 from himena_builtins.qt.explorer._base import (
-    make_paste_remote_files_worker,
     QBaseRemoteExplorerWidget,
 )
 
@@ -102,10 +102,12 @@ class QExtendedFileSystemModel(QFileSystemModel):
             stat = path.stat()
             size_human_readable = QtCore.QLocale().formattedDataSize(stat.st_size, 2)
             time_last_modified = datetime.fromtimestamp(stat.st_mtime)
+            try:
+                dt = format(time_last_modified, get_global_config().datetime_format)
+            except Exception:
+                dt = format(time_last_modified, "%Y-%m-%d %H:%M:%S")
             return (
-                f"{path.as_posix()}\n"
-                f"Size: {size_human_readable}\n"
-                f"Last modified: {time_last_modified:%Y-%m-%d %H:%M:%S}"
+                f"{path.as_posix()}\nSize: {size_human_readable}\nLast modified: {dt}"
             )
         else:
             return "<Deleted>"
@@ -167,7 +169,6 @@ class QFileTree(QtW.QTreeView):
         if path.is_dir():
             return
         self.fileDoubleClicked.emit(path)
-        return None
 
     # drag-and-drop
     def mouseMoveEvent(self, e: QtGui.QMouseEvent):
@@ -268,12 +269,8 @@ class QFileTree(QtW.QTreeView):
             self._paste_mime_data(clipboard.mimeData(), dirpath)
 
     def _paste_mime_data(self, mime: QtCore.QMimeData, dirpath: Path):
-        ui = self._ui._backend_main_window
         if isinstance(par := mime.parent(), QBaseRemoteExplorerWidget):
-            readers = par.readers_from_mime(mime)
-            worker = make_paste_remote_files_worker(readers, dirpath)
-            ui._job_stack.add_worker(worker, "Pasting remote files", total=len(readers))
-            worker.start()
+            par._download_paths(par._paths_from_mime(mime), dirpath)
         else:
             self._paste_file(
                 self._ui.clipboard.files,

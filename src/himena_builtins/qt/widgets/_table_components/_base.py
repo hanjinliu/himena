@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal
+import warnings
 import weakref
 from qtpy import QtWidgets as QtW
 from qtpy import QtCore, QtGui
@@ -8,8 +10,14 @@ from qtpy.QtCore import Qt
 from himena.plugins._checker import validate_protocol
 from himena.standards.model_meta import TableMeta
 from himena.qt._qfinderwidget import QTableFinderWidget
+from himena.utils import proxy
+from himena.utils.misc import is_absolute_file_path_string, is_url_string
+from himena_builtins._table_utils import parse_string  # noqa: F401
 from ._selection_model import SelectionModel, Index
 from ._header import QVerticalHeaderView, QHorizontalHeaderView
+
+if TYPE_CHECKING:
+    from himena.widgets import MainWindow
 
 
 class QItemDelegate(QtW.QStyledItemDelegate):
@@ -34,6 +42,12 @@ class QItemDelegate(QtW.QStyledItemDelegate):
         option: QtW.QStyleOptionViewItem,
         index: QtCore.QModelIndex,
     ):
+        if (
+            (option.state & QtW.QStyle.StateFlag.State_MouseOver)
+            and isinstance(text := index.data(), str)
+            and (is_absolute_file_path_string(text) or is_url_string(text))
+        ):
+            option.font.setUnderline(True)
         super().paint(painter, option, index)
         if option.state & QtW.QStyle.StateFlag.State_MouseOver:
             painter.setPen(QtGui.QPen(self.parent()._hover_color, 2))
@@ -58,12 +72,14 @@ class QTableBase(QtW.QTableView):
     selection_changed = QtCore.Signal(list)
     current_index_changed = QtCore.Signal(tuple)
 
-    def __init__(self, parent: QtW.QWidget | None = None) -> None:
+    def __init__(self, ui: MainWindow, parent: QtW.QWidget | None = None) -> None:
         super().__init__(parent)
+        self._ui = ui
         self._vertical_header = QVerticalHeaderView(self)
         self._horizontal_header = QHorizontalHeaderView(self)
         self.setVerticalHeader(self._vertical_header)
         self.setHorizontalHeader(self._horizontal_header)
+        self.setMouseTracking(True)
 
         self.horizontalHeader().setFixedHeight(18)
         self.verticalHeader().setDefaultSectionSize(22)
@@ -93,6 +109,19 @@ class QTableBase(QtW.QTableView):
         self._current_color = QtGui.QColor("#A7A7A7")
         self._mouse_track = MouseTrack()
         self._modified_override: bool | None = None
+        self._custom_path_checker: Callable[[str], bool] | None = None
+
+    def set_relative_path_checker(self, source: Path | None) -> None:
+        """Set a custom path checker for relative paths."""
+        if source is None:
+            _checker = None
+        else:
+
+            def _checker(text: str) -> bool:
+                path_to_check = source / text
+                return path_to_check.exists()
+
+        self._custom_path_checker = _checker
 
     @property
     def selection_model(self) -> SelectionModel:
@@ -122,13 +151,11 @@ class QTableBase(QtW.QTableView):
         nr, nc = self.data_shape()
         if nr * nc > 0:
             self.set_selections([(slice(0, nr), slice(0, nc))])
-        return None
 
     def set_selections(self, selections: list[tuple[slice, slice]]) -> None:
         """Set current selections."""
         self._selection_model.set_ranges(selections)
         self._update_all()
-        return None
 
     @validate_protocol
     def size_hint(self) -> tuple[int, int]:
@@ -147,6 +174,9 @@ class QTableBase(QtW.QTableView):
             self._finder_widget = QTableFinderWidget(self)
         self._finder_widget.show()
         self._align_finder()
+
+    def _table_proxy(self) -> proxy.TableProxy:
+        return proxy.IdentityProxy()
 
     def resizeEvent(self, event):
         if self._finder_widget is not None:
@@ -189,7 +219,6 @@ class QTableBase(QtW.QTableView):
             self.viewport().update(rect)
         self.horizontalHeader().viewport().update()
         self.verticalHeader().viewport().update()
-        return None
 
     def _range_rect(self, rng: tuple[slice, slice]) -> QtCore.QRect:
         rsel, csel = rng
@@ -211,8 +240,6 @@ class QTableBase(QtW.QTableView):
         if self._selection_model.is_moving_to_edge():
             if len(self._selection_model) > 0:
                 self._update_rect(self._range_rect(self._selection_model[-1]))
-
-        return None
 
     def _on_moved(self, src: Index, dst: Index) -> None:
         """Update the view."""
@@ -241,21 +268,15 @@ class QTableBase(QtW.QTableView):
             rect |= self.visualRect(model.index(*start))
 
         if src.row < 0 or dst.row < 0:
-            rect.setBottom(999999)
+            rect.setBottom(BIG_NUM)
         if src.column < 0 or dst.column < 0:
-            rect.setRight(999999)
+            rect.setRight(BIG_NUM)
 
         self._update_all(rect)
         if dst.row >= 0 and dst.column >= 0:
             self.setCurrentIndex(index_dst)
         self.selection_changed.emit(self._get_selections())
         self.current_index_changed.emit(dst.as_uint())
-        return None
-
-    def edit(self, index: QtCore.QModelIndex, *args) -> bool:
-        """Edit at the current index of custom selection model."""
-        self._selection_model.current_index = (index.row(), index.column())
-        return super().edit(index, *args)
 
     def keyPressEvent(self, e):
         _mod = e.modifiers()
@@ -265,22 +286,21 @@ class QTableBase(QtW.QTableView):
         self._selection_model.set_shift(has_shift)
         self._selection_model.set_ctrl(has_ctrl)
         if has_ctrl:
-            nr, nc = self.data_shape()
-            if _key == Qt.Key.Key_Up:
-                dr, dc = -99999999, 0
-            elif _key == Qt.Key.Key_Down:
-                dr, dc = 99999999, 0
-            elif _key == Qt.Key.Key_Left:
-                dr, dc = 0, -99999999
-            elif _key == Qt.Key.Key_Right:
-                dr, dc = 0, 99999999
+            if _key in {
+                Qt.Key.Key_Up,
+                Qt.Key.Key_Down,
+                Qt.Key.Key_Left,
+                Qt.Key.Key_Right,
+            }:
+                dr, dc = self._ctrl_move(_key)
+                nr, nc = self.data_shape()
+                self._selection_model.move_limited(dr, dc, nr, nc)
+                return
             elif _key == Qt.Key.Key_A:
                 self.select_all()
-                return None
+                return
             else:
                 return super().keyPressEvent(e)
-            self._selection_model.move_limited(dr, dc, nr, nc)
-            return None
         elif _mod == Qt.KeyboardModifier.NoModifier or has_shift:
             if _key == Qt.Key.Key_Up:
                 dr, dc = -1, 0
@@ -301,58 +321,86 @@ class QTableBase(QtW.QTableView):
             else:
                 return super().keyPressEvent(e)
             self._selection_model.move(dr, dc, allow_header=True)
-            return None
+            return
         return super().keyPressEvent(e)
+
+    def _ctrl_move(self, key) -> tuple[int, int]:
+        if key == Qt.Key.Key_Up:
+            dr, dc = -BIG_NUM, 0
+        elif key == Qt.Key.Key_Down:
+            dr, dc = BIG_NUM, 0
+        elif key == Qt.Key.Key_Left:
+            dr, dc = 0, -BIG_NUM
+        elif key == Qt.Key.Key_Right:
+            dr, dc = 0, BIG_NUM
+        else:  # pragma: no cover
+            raise RuntimeError(f"Invalid key for ctrl_move: {key}")
+        return dr, dc
 
     def keyReleaseEvent(self, a0: QtGui.QKeyEvent) -> None:
         has_ctrl = a0.modifiers() & Qt.KeyboardModifier.ControlModifier
         has_shift = a0.modifiers() & Qt.KeyboardModifier.ShiftModifier
         self._selection_model.set_ctrl(has_ctrl)
         self._selection_model.set_shift(
-            has_shift or self._mouse_track.last_rightclick_pos is not None
+            has_shift or self._mouse_track.last_click_pos is not None
         )
         return super().keyReleaseEvent(a0)
 
+    def focusOutEvent(self, e):
+        self._selection_model.set_ctrl(False)  # make sure ctrl is off
+        self._selection_model.set_shift(False)  # make sure shift is off
+        return super().focusOutEvent(e)
+
     def mousePressEvent(self, e: QtGui.QMouseEvent) -> None:
         """Register clicked position"""
+        self._mouse_press_event(e.pos(), e.button())
+        return super().mousePressEvent(e)
+
+    def _mouse_press_event(self, pos: QtCore.QPoint, button: int) -> None:
+        """Handle mouse press event."""
         _selection_model = self._selection_model
-        _selection_model.set_ctrl(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        self._mouse_track.last_rightclick_pos = e.pos()
-        if e.button() == Qt.MouseButton.LeftButton:
-            index = self.indexAt(e.pos())
+        self._mouse_track.was_right_dragging = False
+        if button == Qt.MouseButton.LeftButton:
+            index = self.indexAt(pos)
             if index.isValid():
                 r, c = index.row(), index.column()
-                self._selection_model.jump_to(r, c)
+                _selection_model.jump_to(r, c)
             else:
                 self.closePersistentEditor(index)
-            self._mouse_track.last_button = "left"
-        elif e.button() == Qt.MouseButton.RightButton:
-            self._mouse_track.was_right_dragging = False
-            self._mouse_track.last_button = "right"
-            return
+            self._mouse_track.press_at(pos, "left")
+        elif button == Qt.MouseButton.RightButton:
+            return self._mouse_track.press_at(pos, "right")
+        elif button == Qt.MouseButton.MiddleButton:
+            return self._mouse_track.press_at(pos, "middle")
         _selection_model.set_shift(True)
-        return super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e: QtGui.QMouseEvent) -> None:
         """Scroll table plane when mouse is moved with right click."""
-        if e.buttons() == Qt.MouseButton.NoButton:
-            return None
-        if self._mouse_track.last_button == "right":
-            pos = e.pos()
-            dy = pos.y() - self._mouse_track.last_rightclick_pos.y()
-            dx = pos.x() - self._mouse_track.last_rightclick_pos.x()
-            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - dy)
-            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - dx)
-            self._mouse_track.last_rightclick_pos = pos
-            self._mouse_track.was_right_dragging = True
-        else:
-            index = self.indexAt(e.pos())
+        ctrl_down = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        self._mouse_move_event(e.pos(), ctrl_down)
+        return super().mouseMoveEvent(e)
+
+    def _mouse_move_event(self, pos: QtCore.QPoint, ctrl_down: bool) -> None:
+        """Handle mouse move event."""
+        if self._mouse_track.last_button is None:
+            self._set_status_tip_for_text(self._text_for_pos(pos), ctrl_down)
+        elif self._mouse_track.last_button in ("right", "middle"):
+            self._process_table_drag(pos)
+        elif self._mouse_track.last_button == "left":
+            index = self.indexAt(pos)
             if index.isValid():
                 r, c = index.row(), index.column()
                 if self._selection_model.current_index != (r, c):
                     self._selection_model.move_to(r, c)
-
-        return None
+                if self._selection_model.ranges:
+                    rng = self._selection_model.ranges[-1]
+                    rr = rng[0].stop - rng[0].start
+                    cc = rng[1].stop - rng[1].start
+                    self._ui.show_tooltip(
+                        f"Row = {r}<br>Column = {c}<br>Selection = {rr} x {cc}"
+                    )
+                else:
+                    self._ui.show_tooltip(f"Row = {r}<br>Column = {c}")
 
     def mouseReleaseEvent(self, e: QtGui.QMouseEvent) -> None:
         """Delete last position."""
@@ -360,21 +408,68 @@ class QTableBase(QtW.QTableView):
             index = self.indexAt(e.pos())
             if not self.selection_model.contains((index.row(), index.column())):
                 self._selection_model.jump_to(index.row(), index.column())
-            if self._mouse_track.last_rightclick_pos == e.pos():
-                # right click
+            if self._mouse_track.is_close_to(e.pos()):  # right click
                 menu = self._make_context_menu()
                 if menu is not None:
                     menu.exec(self.viewport().mapToGlobal(e.pos()))
-        self._mouse_track.last_rightclick_pos = None
+        elif self._mouse_track.last_button == "left":
+            if (
+                self._mouse_track.is_close_to(e.pos())
+                and (e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                and (text := self._text_for_pos(e.pos()))
+            ):
+                # resolve link
+                if is_absolute_file_path_string(text):
+                    self._ui.read_file(text)
+                elif self._custom_path_checker and self._custom_path_checker(text):
+                    self._ui.read_file(text)
+                elif is_url_string(text):
+                    QtGui.QDesktopServices.openUrl(QtCore.QUrl(text))  # open URL
+
+        self._mouse_track.last_click_pos = None
+        self._mouse_track.last_drag_pos = None
         self._mouse_track.last_button = None
+        self._ui.show_tooltip("")
         self._selection_model.set_shift(
             e.modifiers() & Qt.KeyboardModifier.ShiftModifier
         )
         self._mouse_track.was_right_dragging = False
         return super().mouseReleaseEvent(e)
 
+    def _set_status_tip_for_text(self, text_under_cursor: str | None, ctrl_down: bool):
+        if text_under_cursor:
+            if ctrl_down:
+                self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+            if is_absolute_file_path_string(text_under_cursor):
+                status_tip = "Ctrl+Click to open file in this application"
+            elif is_url_string(text_under_cursor):
+                status_tip = "Ctrl+Click to open link in the default browser"
+            else:
+                status_tip = text_under_cursor
+                self.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+            self._ui.set_status_tip(status_tip, 2.6)
+        else:
+            self.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+            self._ui.set_status_tip("")
+
+    def _process_table_drag(self, pos: QtCore.QPoint) -> None:
+        assert self._mouse_track.last_drag_pos is not None
+        dy = pos.y() - self._mouse_track.last_drag_pos.y()
+        dx = pos.x() - self._mouse_track.last_drag_pos.x()
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() - dy)
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - dx)
+        self._mouse_track.last_drag_pos = pos
+        self._mouse_track.was_right_dragging = True
+
+    def _text_for_pos(self, pos: QtCore.QPoint) -> str | None:
+        index = self.indexAt(pos)
+        if index.isValid():
+            text = index.data()
+            if isinstance(text, str):
+                return text
+
     def _make_context_menu(self) -> QtW.QMenu | None:
-        return None
+        """Overwrite to provide a context menu."""
 
     def paintEvent(self, event: QtGui.QPaintEvent):
         """Paint table and the selection."""
@@ -385,24 +480,38 @@ class QTableBase(QtW.QTableView):
 
         # draw selections
         s_color = self._selection_color
-        for i, rect in enumerate(self._rect_from_ranges(self._selection_model._ranges)):
-            if nsel == i + 1:
-                pen = QtGui.QPen(s_color, 2 + focused)
-            else:
-                pen = QtGui.QPen(s_color, 2)
-            painter.setPen(pen)
-            painter.drawRect(rect)
+        try:
+            for i, rect in enumerate(
+                self._rect_from_ranges(self._selection_model._ranges)
+            ):
+                if nsel == i + 1:
+                    pen = QtGui.QPen(s_color, 2 + focused)
+                else:
+                    pen = QtGui.QPen(s_color, 2)
+                painter.setPen(pen)
+                painter.drawRect(rect)
+        except Exception as e:
+            warnings.warn(
+                f"QTableBase.paintEvent failed during drawing selections: {e}",
+                RuntimeWarning,
+            )
 
         # current index
         idx = self._selection_model.current_index
-        if idx >= (0, 0) and (_model := self.model()):
-            rect_cursor = self.visualRect(_model.index(*idx))
-            rect_cursor.adjust(1, 1, -1, -1)
-            pen = QtGui.QPen(self._current_color, 2)
-            painter.setPen(pen)
-            painter.drawRect(rect_cursor)
-        painter.end()
-        return None
+        try:
+            if idx >= (0, 0) and (_model := self.model()):
+                rect_cursor = self.visualRect(_model.index(*idx))
+                rect_cursor.adjust(1, 1, -1, -1)
+                pen = QtGui.QPen(self._current_color, 2)
+                painter.setPen(pen)
+                painter.drawRect(rect_cursor)
+        except Exception as e:
+            warnings.warn(
+                f"QTableBase.paintEvent failed during drawing current index {e}",
+                RuntimeWarning,
+            )
+        finally:
+            painter.end()
 
     def _rect_from_ranges(
         self,
@@ -432,6 +541,12 @@ class QTableBase(QtW.QTableView):
             bottom_right = model.index(rstop - 1, cstop - 1)
             rect = self.visualRect(top_left) | self.visualRect(bottom_right)
             yield rect
+
+    def _get_selected_cols(self) -> set[int]:
+        selected_cols = set[int]()
+        for sel in self._selection_model.ranges:
+            selected_cols.update(range(sel[1].start, sel[1].stop))
+        return selected_cols
 
 
 class QTableEditor(QtW.QLineEdit):
@@ -463,9 +578,23 @@ class MouseTrack:
     """Info about the mouse position and button state"""
 
     def __init__(self):
-        self.last_rightclick_pos: QtCore.QPoint | None = None
+        self.last_click_pos: QtCore.QPoint | None = None
+        self.last_drag_pos: QtCore.QPoint | None = None
         self.was_right_dragging: bool = False
-        self.last_button: Literal["left", "right"] | None = None
+        self.last_button: Literal["left", "middle", "right"] | None = None
+
+    def press_at(self, pos: QtCore.QPoint, button: Literal["left", "middle", "right"]):
+        self.last_click_pos = pos
+        self.last_drag_pos = pos
+        self.last_button = button
+
+    def is_close_to(self, pos: QtCore.QPoint, tol=3) -> bool:
+        if self.last_click_pos is None:
+            return False
+        return (self.last_click_pos - pos).manhattanLength() <= tol
+
+
+BIG_NUM = 99999999
 
 
 class Editability:
@@ -481,17 +610,3 @@ FLAGS = (
     | Qt.ItemFlag.ItemIsSelectable
     | Qt.ItemFlag.ItemIsEditable
 )
-
-
-def parse_string(value: str, dtype_kind: str) -> Any:
-    if dtype_kind in "iu":
-        return int(value)
-    if dtype_kind == "f":
-        return float(value)
-    if dtype_kind == "b":
-        return bool(value)
-    if dtype_kind == "c":
-        return complex(value)
-    if dtype_kind == "S":
-        return value.encode()
-    return value

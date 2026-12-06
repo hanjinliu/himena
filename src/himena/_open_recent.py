@@ -7,13 +7,12 @@ from logging import getLogger
 import json
 from himena.consts import MenuId, ActionCategory, ActionGroup, NO_RECORDING_FIELD
 from himena.profile import data_dir
-from himena.plugins import get_config
-from himena.plugins.install import GlobalConfig
+from himena.plugins import get_global_config
 from datetime import datetime
 
 if TYPE_CHECKING:
-    from himena._app_model import HimenaApplication
     from himena.widgets._main_window import MainWindow
+    from himena._app_model import HimenaApplication
 
     _PathInput = Path | list[Path]
 
@@ -54,24 +53,24 @@ class RecentFileManager:
         self,
         app: HimenaApplication,
         menu_id: MenuId = MenuId.FILE_RECENT,
-        file_name: str = "recent.json",
+        dir_name: str = "recent",
         group: str = ActionGroup.RECENT_FILE,
         n_history: int = 60,
     ):
         self._disposer = lambda: None
         self._app = app
         self._menu_id = menu_id
-        self._file_name = file_name
+        self._dir_name = dir_name
         self._group = group
         self._n_history = n_history
 
     def update_menu(self):
         """Update the menu for the recent file list."""
         if self._app.name in self._MENU_UPDATED:
-            return None
+            return
         file_args = self._list_args_for_recent()[::-1]
         if len(file_args) == 0:
-            return None
+            return
         num_recent = self.num_recent_in_menu()
         actions = [
             self.action_for_file(path, plugin, in_menu=i < num_recent)
@@ -84,11 +83,9 @@ class RecentFileManager:
         _LOGGER.debug("Recent files updated: %r", [p for p, _ in file_args[:3]])
         self._app.menus.menus_changed.emit({self._menu_id})
         self.__class__._MENU_UPDATED.add(self._app.name)
-        return None
 
     def num_recent_in_menu(self) -> int:
-        cfg = get_config(GlobalConfig) or GlobalConfig()
-        return cfg.num_recent_files_to_show
+        return get_global_config().num_recent_files_to_show
 
     @classmethod
     def default(cls, app: HimenaApplication) -> RecentFileManager:
@@ -97,7 +94,7 @@ class RecentFileManager:
     def _list_args_for_recent(self) -> list[tuple[_PathInput, str | None]]:
         """List the recent files (older first)."""
 
-        _path = data_dir() / self._file_name
+        _path = self.recent_json_path()
         if not _path.exists():
             return []
         with open(_path) as f:
@@ -121,9 +118,9 @@ class RecentFileManager:
     def append_recent_files(
         self,
         inputs: list[tuple[_PathInput, str | None]],
-    ) -> None:
+    ):
         """Append file(s) with plugin to the user history (duplication OK)."""
-        _path = data_dir() / self._file_name
+        _path = self.recent_json_path()
         if _path.exists():
             with open(_path) as f:
                 all_info = json.load(f)
@@ -133,7 +130,7 @@ class RecentFileManager:
             all_info = []
         existing_paths = [each["path"] for each in all_info]
         to_remove: list[int] = []
-        now = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+        now = datetime.now().strftime(get_global_config().datetime_format)
         for each_path_input, plugin in inputs:
             if plugin == "himena_builtins.io.read_as_unknown":
                 # This plugin should not be used again from the open recent menu.
@@ -142,28 +139,27 @@ class RecentFileManager:
             if each in existing_paths:
                 to_remove.append(existing_paths.index(each))
             if isinstance(each, list):
-                all_info.append(
-                    {"type": "group", "path": each, "plugin": plugin, "time": now}
-                )
+                all_info.append(_make_info("group", each, plugin, now))
             elif Path(each).is_file():
-                all_info.append(
-                    {"type": "file", "path": each, "plugin": plugin, "time": now}
-                )
+                all_info.append(_make_info("file", each, plugin, now))
             else:
-                all_info.append(
-                    {"type": "folder", "path": each, "plugin": plugin, "time": now}
-                )
+                all_info.append(_make_info("folder", each, plugin, now))
         for i in sorted(to_remove, reverse=True):
             all_info.pop(i)
         if len(all_info) > self._n_history:
             all_info = all_info[-self._n_history :]
         _path.write_text(json.dumps(all_info, indent=2))
 
-        # TODO: Don't use Qt!
-        from superqt.utils import ensure_main_thread
+        from himena._utils import qt_application_exists
 
-        ensure_main_thread(self.update_menu)()
-        return None
+        if qt_application_exists():
+            # TODO: Don't use Qt!
+            from superqt.utils import ensure_main_thread
+
+            ensure_main_thread(self.update_menu)()
+        else:
+            # the web backend updates menus in its GUI thread on `menus_changed`
+            self.update_menu()
 
     def action_for_file(
         self,
@@ -190,7 +186,7 @@ class RecentFileManager:
         )
 
     def to_callback(self, file, plugin: str | None = None):
-        return OpenRecentFunction(file, plugin)
+        return _update_annotation(OpenRecentFunction(file, plugin))
 
     def id_title_for_file(self, file: _PathInput) -> tuple[str, str]:
         """Return ID and title for the file."""
@@ -203,6 +199,14 @@ class RecentFileManager:
             title = f"{len(file)} files such as {file[0]}"
         return id, title
 
+    def recent_json_path(self):
+        """Path to the JSON file that stores the recent file list."""
+        _data_dir = data_dir()
+        _recent_dir = _data_dir / self._dir_name
+        if not _recent_dir.exists():
+            _recent_dir.mkdir(parents=True, exist_ok=True)
+        return _recent_dir / f"{self._app.name}.json"
+
 
 class RecentSessionManager(RecentFileManager):
     _MENU_UPDATED: set[str] = set()
@@ -211,17 +215,16 @@ class RecentSessionManager(RecentFileManager):
     def default(cls, app: HimenaApplication) -> RecentSessionManager:
         return cls(
             app,
-            file_name="recent_sessions.json",
+            dir_name="recent_sessions",
             group=ActionGroup.RECENT_SESSION,
             n_history=20,
         )
 
     def num_recent_in_menu(self) -> int:
-        cfg = get_config(GlobalConfig) or GlobalConfig()
-        return cfg.num_recent_sessions_to_show
+        return get_global_config().num_recent_sessions_to_show
 
     def to_callback(self, file, plugin: str | None = None):
-        return OpenSessionFunction(file)
+        return _update_annotation(OpenSessionFunction(file))
 
     def id_title_for_file(self, file: Path) -> tuple[str, str]:
         """Return the ID for the file."""
@@ -245,3 +248,14 @@ def _title_for_file(file: Path) -> str:
     else:
         title = file.as_posix()
     return title
+
+
+def _update_annotation(obj):
+    from himena import MainWindow
+
+    obj.__annotations__ = {"ui": MainWindow}
+    return obj
+
+
+def _make_info(typ: str, path, plugin: str | None, now: str) -> dict:
+    return {"type": typ, "path": path, "plugin": plugin, "time": now}

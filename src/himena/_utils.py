@@ -201,9 +201,7 @@ def make_function_callback(
             )
             if out.update_inplace and contexts:
                 ui = current_instance()
-                input_window = ui._window_for_workflow_id(contexts[0].value)
-                input_window.update_model(out)
-                input_window._update_model_workflow(out.workflow)
+                ui._process_update_inplace(contexts, out)
                 return None
         elif is_parametric:
             ModelTrack(
@@ -218,6 +216,9 @@ def make_function_callback(
                 cfg.run_async = run_async
                 cfg.set(out)
         return out
+
+    # for some reason, __annotations__ becomes empty after wraps in python 3.14
+    _new_f.__annotations__ = f_annot
 
     if run_async and not is_parametric:
         _new_f = _wrap_future(_new_f)
@@ -304,3 +305,31 @@ def doc_to_whats_this(doc: str):
     others = "\n".join(lines[1:])
     doc_dedent = dedent(first_line) + "\n" + dedent(others)
     return doc_dedent
+
+
+def is_web_backend(backend_main_window) -> bool:
+    """True if the backend main window is the web (NiceGUI) backend."""
+    return type(backend_main_window).__module__.startswith("himena.web")
+
+
+def raise_if_web_backend(backend_main_window, feature: str) -> None:
+    """Raise NotImplementedError if the backend main window is the web backend.
+
+    Some features are still implemented only with Qt. Creating a Qt widget without a
+    QApplication aborts the Python process, so it must be checked beforehand.
+    """
+    if is_web_backend(backend_main_window):
+        raise NotImplementedError(f"{feature} is not available in the web backend yet.")
+
+
+def qt_application_exists() -> bool:
+    """True if a Qt application is running (without importing Qt)."""
+    import sys
+
+    if "qtpy" not in sys.modules:
+        return False
+    try:
+        from qtpy.QtWidgets import QApplication
+    except Exception:
+        return False
+    return QApplication.instance() is not None

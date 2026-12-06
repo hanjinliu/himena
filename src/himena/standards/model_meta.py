@@ -125,7 +125,6 @@ class DataFramePlotMeta(DataFrameMeta):
             dir_path.joinpath("rois.roi.json").write_text(
                 json.dumps(rois.model_dump_typed())
             )
-        return None
 
     def expected_type(self):
         return StandardType.DATAFRAME_PLOT
@@ -188,17 +187,6 @@ class DimAxis(BaseModel):
             return self.labels[index]
         except IndexError:
             return self.default_label_format.format(str(index))
-
-
-def __getattr__(name: str):  # pragma: no cover
-    if name == "ArrayAxis":
-        warnings.warn(
-            "ArrayAxis is deprecated. Use DimAxis instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return DimAxis
-    raise AttributeError(f"module {__name__} has no attribute {name}")
 
 
 class ArrayMeta(BaseMetadata):
@@ -382,7 +370,6 @@ class ImageMeta(ArrayMeta):
                     UserWarning,
                     stacklevel=2,
                 )
-        return None
 
     def expected_type(self):
         return StandardType.IMAGE

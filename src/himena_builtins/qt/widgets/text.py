@@ -1,137 +1,40 @@
 from __future__ import annotations
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, TYPE_CHECKING
+from typing import Callable, Iterator, TYPE_CHECKING
+from encodings import normalize_encoding
 
 from qtpy import QtWidgets as QtW
 from qtpy import QtGui, QtCore
-from superqt import QSearchableComboBox, QToggleSwitch
 
-from himena.consts import StandardType, MonospaceFontFamily
+from himena.consts import StandardType
 from himena.types import WidgetDataModel
 from himena.standards.model_meta import TextMeta
 from himena.plugins import validate_protocol, config_field
+from himena.widgets import current_instance
+from himena.utils.misc import is_absolute_file_path_string, is_url_string
 
-from himena.utils.collections import OrderedSet
-from himena.utils.misc import lru_cache
-from himena.qt._qcoloredit import QColorSwatch
+from himena.qt import QComboButton, QColorSwatch
 from himena_builtins.qt.widgets._text_base import QMainTextEdit, POINT_SIZES, TAB_SIZES
-from himena_builtins.qt.widgets._shared import labeled
+from himena_builtins.qt.widgets._shared import labeled, spacer_widget
+from himena_builtins._text_utils import (  # noqa: F401
+    find_language_from_path,
+    get_encodings,
+    get_languages,
+)
 
 if TYPE_CHECKING:
     from himena.style import Theme
 
-_POPULAR_LANGUAGES = [
-    "Plain Text", "Python", "C++", "C", "Java", "JavaScript", "HTML", "CSS", "SQL",
-    "Rust", "Go", "TypeScript", "Shell", "Ruby", "PHP", "Swift", "Kotlin", "Dart", "R",
-    "Scala", "Perl", "Lua", "Haskell", "Julia", "MATLAB", "Markdown", "YAML", "JSON",
-    "XML", "TOML", "PowerShell", "Batch", "C#", "Objective-C",
-]  # fmt: skip
-
-
-@lru_cache(maxsize=1)
-def get_languages() -> OrderedSet[str]:
-    """Get all languages supported by pygments."""
-    from pygments.lexers import get_all_lexers
-
-    langs: OrderedSet[str] = OrderedSet()
-    for lang in _POPULAR_LANGUAGES:
-        langs.add(lang)
-    for lang, aliases, extensions, _ in get_all_lexers(plugins=False):
-        langs.add(lang)
-    return langs
-
-
-def find_language_from_path(path: str) -> str | None:
-    """Detect language from file path."""
-    from pygments.lexers import get_lexer_for_filename
-    from pygments.util import ClassNotFound
-
-    # pygment lexer for svg is not available
-    if path.endswith(".svg"):
-        return "XML"
-
-    try:
-        lexer = get_lexer_for_filename(path)
-        return lexer.name
-    except ClassNotFound:
-        return None
-
-
-class QTextControl(QtW.QWidget):
-    languageChanged = QtCore.Signal(str)
-    tabChanged = QtCore.Signal(int)
-
-    def __init__(self, text_edit: QMainTextEdit):
-        super().__init__()
-        self._text_edit = text_edit
-
-        self._language_combobox = QSearchableComboBox()
-        self._language_combobox.addItems(get_languages())
-        self._language_combobox.setToolTip("Language of the document")
-        self._language_combobox.setMaximumWidth(120)
-        self._language_combobox.currentIndexChanged.connect(self._emit_language_changed)
-
-        self._tab_spaces_combobox = QtW.QComboBox()
-        self._tab_spaces_combobox.addItems([str(x) for x in TAB_SIZES])
-        self._tab_spaces_combobox.setCurrentText("4")
-        self._tab_spaces_combobox.setToolTip("Tab size")
-        self._tab_spaces_combobox.currentTextChanged.connect(
-            lambda x: self.tabChanged.emit(int(x))
-        )
-
-        self._line_num = QtW.QLabel()
-        self._line_num.setFixedWidth(50)
-
-        self._wordwrap = QToggleSwitch("Word Wrap")
-        self._wordwrap.setChecked(False)
-        self._wordwrap.toggled.connect(self._wordwrap_changed)
-        self._wordwrap.setToolTip("Enable word wrap")
-
-        self._encoding = QtW.QLabel("utf-8")
-
-        layout = QtW.QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(QtW.QWidget())  # spacer
-        layout.addWidget(labeled("Ln:", self._line_num))
-        layout.addWidget(self._encoding)
-        layout.addWidget(self._wordwrap)
-        layout.addWidget(labeled("Spaces:", self._tab_spaces_combobox))
-        layout.addWidget(labeled("Language:", self._language_combobox))
-
-        # make font smaller
-        font = QtGui.QFont()
-        font.setFamily(MonospaceFontFamily)
-        font.setPointSize(8)
-        for child in self.findChildren(QtW.QWidget):
-            child.setFont(font)
-
-    def _wordwrap_changed(self, checked: bool):
-        """Enable or disable word wrap."""
-        if checked:
-            mode = QtGui.QTextOption.WrapMode.WordWrap
-        else:
-            mode = QtGui.QTextOption.WrapMode.NoWrap
-        self._text_edit.setWordWrapMode(mode)
-
-    def _emit_language_changed(self):
-        self.languageChanged.emit(self._language_combobox.currentText())
-
-    def _move_cursor_to_line(self, line: int):
-        cursor = self._text_edit.textCursor()
-        cursor.setPosition(0)
-        cursor.movePosition(
-            QtGui.QTextCursor.MoveOperation.NextBlock,
-            QtGui.QTextCursor.MoveMode.KeepAnchor,
-            line - 1,
-        )
-        self._text_edit.setTextCursor(cursor)
-
 
 class QTextEdit(QtW.QWidget):
-    """Default text editor widget."""
+    """Default text editor widget.
+
+    This widget supports syntax highlighting for various programming languages.
+    Ctrl+Click to open the URL link or local file under the cursor.
+    """
 
     __himena_widget_id__ = "builtins:QTextEdit"
     __himena_display_name__ = "Built-in Text Editor"
@@ -141,8 +44,8 @@ class QTextEdit(QtW.QWidget):
         self._main_text_edit = QMainTextEdit(self)
         self._control = QTextControl(self._main_text_edit)
 
-        self._control.languageChanged.connect(self._main_text_edit.syntax_highlight)
-        self._control.tabChanged.connect(self._main_text_edit.set_tab_size)
+        self._control.languageChanged.connect(self._on_language_changed)
+        self._control.tabChanged.connect(self._on_tab_size_changed)
         self._main_text_edit.cursorPositionChanged.connect(self._update_line_numbers)
         layout = QtW.QVBoxLayout(self)
         layout.setSpacing(0)
@@ -150,6 +53,8 @@ class QTextEdit(QtW.QWidget):
         layout.addWidget(self._main_text_edit)
         self._model_type = StandardType.TEXT
         self._extension_default = ".txt"
+
+        self.set_click_action(self.default_is_clickable, self.default_clicked_action)
 
     @validate_protocol
     def control_widget(self) -> QTextControl:
@@ -159,12 +64,13 @@ class QTextEdit(QtW.QWidget):
     def update_configs(self, configs: TextEditConfigs):
         self._main_text_edit._default_font.setPointSize(configs.default_font_size)
         self._main_text_edit.setFont(self._main_text_edit._default_font)
-        self._control._tab_spaces_combobox.setCurrentText(str(configs.default_tab_size))
+        self._control._tab_spaces_btn.setCurrentText(str(configs.default_tab_size))
 
     @validate_protocol
     def update_model(self, model: WidgetDataModel):
         if not isinstance(value := model.value, str):
             value = str(value)
+        vbar_value: int | None = self._main_text_edit.verticalScrollBar().value()
         self._main_text_edit.setPlainText(value)
         lang = None
         spaces = 4
@@ -178,21 +84,25 @@ class QTextEdit(QtW.QWidget):
                 cursor.setPosition(sel[0])
                 cursor.setPosition(sel[1], QtGui.QTextCursor.MoveMode.KeepAnchor)
                 self._main_text_edit.setTextCursor(cursor)
+                vbar_value = None
         if lang is None:
             if isinstance(src := model.source, Path):
                 # set default language
                 lang = find_language_from_path(src.name)
         # if language could be inferred, set it
         if lang:
-            self._control._language_combobox.setCurrentText(lang)
-            self._control._emit_language_changed()
-        self._control._tab_spaces_combobox.setCurrentText(str(spaces))
+            self._control._language_btn.setCurrentText(lang)
+            self._control.languageChanged.emit(lang)
+        self._control._tab_spaces_btn.setCurrentText(str(spaces))
         if encoding:
-            self._control._encoding.setText(encoding)
+            enc = normalize_encoding(encoding).replace("_", "-")
+            self._control._encoding_btn.setCurrentText(enc)
         self._model_type = model.type
-        if ext := model.extension_default:
+        if (ext := model.extension_default) is not None:
             self._extension_default = ext
-        return None
+        if vbar_value is not None:
+            vbar = self._main_text_edit.verticalScrollBar()
+            vbar.setValue(min(vbar_value, vbar.maximum()))
 
     @validate_protocol
     def to_model(self) -> WidgetDataModel[str]:
@@ -203,10 +113,10 @@ class QTextEdit(QtW.QWidget):
             type=self.model_type(),
             extension_default=self._extension_default,
             metadata=TextMeta(
-                language=self._control._language_combobox.currentText(),
-                spaces=int(self._control._tab_spaces_combobox.currentText()),
+                language=self._control._language_btn.currentText(),
+                spaces=int(self._control._tab_spaces_btn.currentText()),
                 selection=(cursor.selectionStart(), cursor.selectionEnd()),
-                encoding=self._control._encoding.text(),
+                encoding=self._control._encoding_btn.currentText(),
                 font_family=font.family(),
                 font_size=font.pointSizeF(),
             ),
@@ -261,9 +171,43 @@ class QTextEdit(QtW.QWidget):
     def setFocus(self):
         self._main_text_edit.setFocus()
 
+    def set_click_action(
+        self,
+        check_clickable: Callable[[str], bool],
+        clicked_action: Callable[[str], bool],
+    ):
+        """Define what text is clickable and what happens when clicked."""
+        return self._main_text_edit.set_click_action(check_clickable, clicked_action)
+
+    def default_is_clickable(self, part: str) -> bool:
+        return is_url_string(part) or is_absolute_file_path_string(part)
+
+    def default_clicked_action(self, part: str) -> bool:
+        if is_url_string(part):
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(part))
+            return True
+        elif is_absolute_file_path_string(part):
+            current_instance().read_file(part)  # open URL
+            return True
+        return False
+
     def _update_line_numbers(self):
         line_num = self._main_text_edit.textCursor().blockNumber() + 1
         self._control._line_num.setText(str(line_num))
+
+    def _on_language_changed(self, language: str):
+        self._main_text_edit.syntax_highlight(language)
+        if language.lower() == "python":
+            self._model_type = StandardType.PYTHON
+            self._extension_default = ".py"
+        else:
+            self._model_type = StandardType.TEXT
+            self._extension_default = ".txt"
+        self._control._language_btn.setCurrentText(language)
+
+    def _on_tab_size_changed(self, tab_size: int):
+        self._main_text_edit.set_tab_size(tab_size)
+        self._control._tab_spaces_btn.setCurrentText(str(tab_size))
 
 
 class QRichTextEdit(QtW.QWidget):
@@ -288,7 +232,6 @@ class QRichTextEdit(QtW.QWidget):
     @validate_protocol
     def update_model(self, model: WidgetDataModel[str]):
         self.initPlainText(model.value)
-        return None
 
     @validate_protocol
     def to_model(self) -> WidgetDataModel[str]:
@@ -412,13 +355,9 @@ class QRichTextEditControl(QtW.QWidget):
         self._toggle_strike_button = _make_btn(
             "<s>S</s>", tooltip="Toggle Strike", callback=self._on_toggle_strike
         )
-        spacer = QtW.QWidget()
-        spacer.setSizePolicy(
-            QtW.QSizePolicy.Policy.Expanding, QtW.QSizePolicy.Policy.Preferred
-        )
         layout = QtW.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(spacer)
+        layout.addWidget(spacer_widget())
         layout.addWidget(self._foreground_color_edit)
         layout.addWidget(self._background_color_edit)
         layout.addWidget(self._toggle_bold_button)
@@ -477,3 +416,82 @@ class TextEditConfigs:
         label="Default tab size.",
         choices=TAB_SIZES,
     )
+
+
+class QTextControl(QtW.QWidget):
+    languageChanged = QtCore.Signal(str)
+    tabChanged = QtCore.Signal(int)
+
+    def __init__(self, text_edit: QMainTextEdit):
+        super().__init__()
+        self._text_edit = text_edit
+
+        self._language_btn = QComboButton("Plain Text")
+        self._language_btn.setMessage("Select the language for syntax highlighting.")
+        self._language_btn.setChoices(get_languages)
+        self._language_btn.setFormatter("Language: {}")
+        self._language_btn.setToolTip("Language of the document. Click to change.")
+        self._language_btn.currentTextChanged.connect(self.languageChanged.emit)
+
+        self._tab_spaces_btn = QComboButton("4")
+        self._tab_spaces_btn.setMessage("Select the number of spaces for a tab.")
+        self._tab_spaces_btn.setChoices([str(i) for i in TAB_SIZES])
+        self._tab_spaces_btn.setFormatter("Spaces: {}")
+        self._tab_spaces_btn.setToolTip("Tab spaces. Click to change.")
+        self._tab_spaces_btn.currentTextChanged.connect(
+            lambda x: self.tabChanged.emit(int(x))
+        )
+
+        self._line_num = QtW.QLabel()
+        self._line_num.setFixedWidth(50)
+
+        self._wordwrap_btn = QComboButton("Word Wrap")
+        self._wordwrap_btn.setMessage("Select the word wrap mode.")
+        self._wordwrap_btn.setChoices(["No Wrap", "Word Wrap", "Wrap Anywhere"])
+        self._wordwrap_btn.setToolTip("Word wrap mode. Click to change.")
+        self._wordwrap_btn.currentTextChanged.connect(self._wordwrap_changed)
+
+        self._encoding_btn = QComboButton("utf-8")
+        self._encoding_btn.setToolTip("Encoding of the document. Click to change.")
+        self._encoding_btn.setChoices(get_encodings)
+
+        layout = QtW.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
+        layout.setSpacing(1)
+        layout.addWidget(spacer_widget())
+        layout.addWidget(labeled("Ln:", self._line_num))
+        layout.addWidget(self._encoding_btn)
+        layout.addWidget(self._wordwrap_btn)
+        layout.addWidget(self._tab_spaces_btn)
+        layout.addWidget(self._language_btn)
+
+        # make font smaller
+        for child in self.findChildren(QtW.QWidget):
+            font = child.font()
+            font.setPointSize(8)
+            child.setFont(font)
+
+    def _wordwrap_changed(self, mode_str: str):
+        """Enable or disable word wrap."""
+        match mode_str:
+            case "Word Wrap":
+                mode = QtGui.QTextOption.WrapMode.WordWrap
+            case "Wrap Anywhere":
+                mode = QtGui.QTextOption.WrapMode.WrapAnywhere
+            case _:
+                mode = QtGui.QTextOption.WrapMode.NoWrap
+        self._text_edit.setWordWrapMode(mode)
+
+    def _select_encoding(self):
+        current_instance().exec_action("builtins:text:change-encoding")
+
+    # def _move_cursor_to_line(self, line: int):
+    #     cursor = self._text_edit.textCursor()
+    #     cursor.setPosition(0)
+    #     cursor.movePosition(
+    #         QtGui.QTextCursor.MoveOperation.NextBlock,
+    #         QtGui.QTextCursor.MoveMode.KeepAnchor,
+    #         line - 1,
+    #     )
+    #     self._text_edit.setTextCursor(cursor)

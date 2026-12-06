@@ -128,7 +128,6 @@ class NDObjectCollection(Generic[_T]):
         else:
             self.items = np.concatenate([self.items, other.items], axis=0)
             self.indices = np.concatenate([self.indices, other.indices], axis=0)
-        return None
 
     def pop(self, index: int) -> _T:
         item = self.items[index]
@@ -161,13 +160,19 @@ class NDObjectCollection(Generic[_T]):
         return len(self.items)
 
     def take_axis(self, axis: int, index: int):
+        """Take items where the given axis has the given index.
+
+        For example, if three indices are (0, 0), (0, 1), and (1, 0), then
+        `take_axis(0, 0)` will contain the object with 0-th and 1-st items.
+        """
         if axis >= len(self.axis_names):
             return self  # this happens when image is RGB image
         axis_name = self.axis_names[axis]
         column = self.indices[:, axis]
         ok = np.logical_or(column == index, column < 0)
         items = self.items[ok]
-        indices = self.indices[ok]
+        column_indices = [i for i in range(self.indices.shape[1]) if i != axis]
+        indices = self.indices[ok][:, column_indices]
         axis_names = [name for name in self.axis_names if name != axis_name]
         return self.__class__(
             items=items,
@@ -202,8 +207,10 @@ class NDObjectCollection(Generic[_T]):
     def simplified(self) -> Self:
         """Drop axis"""
         cannot_drop = np.all(self.indices >= 0, axis=0)
+        if all(cannot_drop):
+            return self
         indices = np.take(self.indices, cannot_drop, axis=1)
-        axis_names = [a for i, a in enumerate(self.axis_names) if i in cannot_drop]
+        axis_names = [a for i, a in enumerate(self.axis_names) if cannot_drop[i]]
         return self.__class__(
             items=self.items,
             indices=indices,

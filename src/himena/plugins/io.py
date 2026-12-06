@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 from functools import wraps
+import logging
 from pathlib import Path
 from typing import Any, Callable, ForwardRef, overload
-from himena.types import WidgetDataModel
+from himena.types import ClipboardDataModel, WidgetDataModel
 from himena.utils.misc import PluginInfo
-from himena._providers import ReaderStore, WriterStore
+from himena._providers import ReaderStore, WriterStore, ClipboardReaderStore
 from himena._utils import get_widget_data_model_type_arg
 
+_LOGGER = logging.getLogger(__name__)
 
-def _plugin_info_from_func(func: Callable) -> PluginInfo | None:
-    if hasattr(func, "__module__"):
-        module = func.__module__
+
+def _plugin_info_from_func(
+    func: Callable,
+    module: str | None = None,
+) -> PluginInfo | None:
+    if module is None:
+        module = getattr(func, "__module__", None)
+    if module is not None:
         if module == "__main__" or "<" in module:
             # this plugin will never be available. Skip it.
             return None
@@ -22,7 +29,6 @@ def _plugin_info_from_func(func: Callable) -> PluginInfo | None:
             return PluginInfo(module, qual)
         if hasattr(func, "__name__"):
             return PluginInfo(module, func.__name__)
-    return None
 
 
 class _IOPluginBase:
@@ -36,13 +42,16 @@ class _IOPluginBase:
         matcher: Callable | None = None,
         *,
         priority: int = 100,
+        module: str | None = None,
     ):
         self._priority = _check_priority(priority)
         self._func = func
         self._matcher = matcher or self._undefined_matcher
-        self._plugin = _plugin_info_from_func(func)
+        self._plugin = _plugin_info_from_func(func, module)
         self.__name__ = str(func)  # default value
         wraps(func)(self)
+        if module is not None:
+            self.__module__ = module
 
     @property
     def priority(self) -> int:
@@ -72,8 +81,9 @@ class ReaderPlugin(_IOPluginBase):
         matcher: Callable[[Path | list[Path]], bool] | None = None,
         *,
         priority: int = 100,
+        module: str | None = None,
     ):
-        super().__init__(reader, matcher, priority=priority)
+        super().__init__(reader, matcher, priority=priority, module=module)
         self._skip_if_list = False
         if hasattr(reader, "__annotations__"):
             annot_types = list(reader.__annotations__.values())
@@ -86,6 +96,7 @@ class ReaderPlugin(_IOPluginBase):
 
     def read(self, path: Path | list[Path]) -> WidgetDataModel:
         """Read file(s) and return a data model."""
+        _LOGGER.info("Reading file(s) using reader plugin: %s", self)
         if isinstance(path, list):
             paths: list[Path] = []
             for p in path:
@@ -105,7 +116,7 @@ class ReaderPlugin(_IOPluginBase):
     __call__ = read
 
     def match_model_type(self, path: Path | list[Path]) -> str | None:
-        """True if the reader can read the file."""
+        """Not None if the reader can read the file."""
         if self._skip_if_list and isinstance(path, list):
             return None
         if self._matcher is None:
@@ -158,14 +169,16 @@ class WriterPlugin(_IOPluginBase):
         matcher: Callable[[Path | list[Path]], bool] | None = None,
         *,
         priority: int = 100,
+        module: str | None = None,
     ):
-        super().__init__(writer, matcher, priority=priority)
+        super().__init__(writer, matcher, priority=priority, module=module)
         if arg := get_widget_data_model_type_arg(writer):
             self._value_type_filter = arg
         else:
             self._value_type_filter = None
 
     def write(self, model: WidgetDataModel, path: Path) -> None:
+        _LOGGER.info("Writing file using writer plugin: %s", self)
         return self._func(model, path)
 
     __call__ = write
@@ -193,20 +206,61 @@ class WriterPlugin(_IOPluginBase):
         return self
 
 
+class ClipboardReaderPlugin(_IOPluginBase):
+    def __init__(
+        self,
+        reader: Callable[[ClipboardDataModel], WidgetDataModel],
+        matcher: Callable[[ClipboardDataModel], str] | None = None,
+        *,
+        priority: int = 100,
+        module: str | None = None,
+    ):
+        super().__init__(reader, matcher, priority=priority, module=module)
+
+    def read(self, data: ClipboardDataModel) -> WidgetDataModel:
+        _LOGGER.info("Reading clipboard data using clipboard reader plugin: %s", self)
+        out = self._func(data)
+        if not isinstance(out, WidgetDataModel):
+            raise TypeError(
+                f"Clipboard reader plugin {self!r} did not return a WidgetDataModel."
+            )
+        return out
+
+    __call__ = read
+
+    def match_model_type(self, path: Path | list[Path]) -> str | None:
+        """Not None if the reader can read the file."""
+        if self._matcher is None:
+            return None
+        out = self._matcher(path)
+        if out is None or isinstance(out, str):
+            return out
+        raise TypeError(f"Matcher {self._matcher!r} did not return a string.")
+
+    def define_matcher(
+        self, matcher: Callable[[ClipboardDataModel], str]
+    ) -> ClipboardReaderPlugin:
+        """Define how to match the input clipboard data model to this reader."""
+        self._matcher = matcher
+        return self
+
+
 @overload
 def register_reader_plugin(
     reader: Callable[[Path | list[Path]], WidgetDataModel],
     *,
     priority: int = 100,
+    module: str | None = None,
 ) -> ReaderPlugin: ...
 @overload
 def register_reader_plugin(
     *,
     priority: int = 100,
+    module: str | None = None,
 ) -> Callable[[Callable[[Path | list[Path]], WidgetDataModel]], ReaderPlugin]: ...
 
 
-def register_reader_plugin(reader=None, *, priority=100):
+def register_reader_plugin(reader=None, *, priority=100, module=None):
     """Register a reader plugin function.
 
     Decorate a function to register it as a reader plugin. The function should take a
@@ -240,6 +294,9 @@ def register_reader_plugin(reader=None, *, priority=100):
         default value 100 is higher than the himena builtin readers, so that your reader
         will prioritized over the default ones. If priority is less than 0, it will not
         be used unless users intentionally choose this plugin.
+    module : str | None, default None
+        The module name override. This is usefule when you want to register a reader
+        function in the upper scope to simplify the plugin info display.
     """
 
     def _inner(func):
@@ -247,7 +304,7 @@ def register_reader_plugin(reader=None, *, priority=100):
             raise ValueError("Reader plugin must be callable.")
         ins = ReaderStore().instance()
 
-        reader_plugin = ReaderPlugin(func, priority=priority)
+        reader_plugin = ReaderPlugin(func, priority=priority, module=module)
         ins.add_reader(reader_plugin)
         return reader_plugin
 
@@ -259,15 +316,17 @@ def register_writer_plugin(
     writer: Callable[[WidgetDataModel, Path], Any],
     *,
     priority: int = 100,
+    module: str | None = None,
 ) -> WriterPlugin: ...
 @overload
 def register_writer_plugin(
     *,
     priority: int = 100,
+    module: str | None = None,
 ) -> Callable[[Callable[[WidgetDataModel, Path], Any]], WriterPlugin]: ...
 
 
-def register_writer_plugin(writer=None, *, priority=100):
+def register_writer_plugin(writer=None, *, priority=100, module=None):
     """Register a writer plugin function.
 
     Decorate a function to register it as a writer plugin. The function should take a
@@ -302,6 +361,9 @@ def register_writer_plugin(writer=None, *, priority=100):
         default value 100 is higher than the himena builtin writers, so that your writer
         will prioritized over the default ones. If priority is less than 0, it will not
         be used unless users intentionally choose this plugin.
+    module : str | None, default None
+        The module name override. This is usefule when you want to register a reader
+        function in the upper scope to simplify the plugin info display.
     """
 
     def _inner(func):
@@ -309,11 +371,80 @@ def register_writer_plugin(writer=None, *, priority=100):
             raise ValueError("Writer plugin must be callable.")
         ins = WriterStore().instance()
 
-        writer_plugin = WriterPlugin(func, priority=priority)
+        writer_plugin = WriterPlugin(func, priority=priority, module=module)
         ins.add_writer(writer_plugin)
         return writer_plugin
 
     return _inner if writer is None else _inner(writer)
+
+
+@overload
+def register_clipboard_reader_plugin(
+    reader: Callable[[ClipboardDataModel], WidgetDataModel],
+    *,
+    priority: int = 100,
+    module: str | None = None,
+) -> ClipboardReaderPlugin: ...
+@overload
+def register_clipboard_reader_plugin(
+    *,
+    priority: int = 100,
+    module: str | None = None,
+) -> Callable[
+    [Callable[[ClipboardDataModel], WidgetDataModel]], ClipboardReaderPlugin
+]: ...
+
+
+def register_clipboard_reader_plugin(reader=None, *, priority=100, module=None):
+    """Register a clipboard reader plugin function.
+
+    Decorate a function to register it as a clipboard reader plugin. The function should
+    take a `ClipboardDataModel` as input and return a `WidgetDataModel`.
+
+    ``` python
+    from himena.plugins import register_clipboard_reader_plugin
+
+    @register_clipboard_reader_plugin
+    def my_clipboard_reader(data]: ClipboardDataModel) -> WidgetDataModel:
+        ...  # read clipboard data and return a WidgetDataModel
+    ```
+
+    You will need to define a matcher function to tell whether this function can read
+    a clipboard data model using `define_matcher` method. The matcher should return a
+    type string if the reader can read the clipboard data, or None otherwise.
+
+    ```python
+    from himena import StandardType
+
+    @my_clipboard_reader.define_matcher
+    def _(data: ClipboardDataModel):
+        if "image/svg+xml" in data.mime:
+            return StandardType.SVG  # StandardType.SVG == "text.svg"
+        return None
+    ```
+
+    Parameters
+    ----------
+    priority : int, default 100
+        Priority of choosing this reader when multiple readers are available. The
+        default value 100 is higher than the himena builtin clipboard readers, so that
+        your reader will prioritized over the default ones. If priority is less than 0,
+        it will not be used unless users intentionally choose this plugin.
+    module : str | None, default None
+        The module name override. This is usefule when you want to register a reader
+        function in the upper scope to simplify the plugin info display.
+    """
+
+    def _inner(func):
+        if not callable(func):
+            raise ValueError("Clipboard reader plugin must be callable.")
+        ins = ClipboardReaderStore().instance()
+
+        reader_plugin = ClipboardReaderPlugin(func, priority=priority, module=module)
+        ins.add_reader(reader_plugin)
+        return reader_plugin
+
+    return _inner if reader is None else _inner(reader)
 
 
 def _check_priority(priority: int):

@@ -1,10 +1,11 @@
-from __future__ import annotations
-
+from functools import wraps
+import sys
+from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, overload, TypeVar, TYPE_CHECKING
 import warnings
 from app_model.types import Action
-from himena._descriptors import NoNeedToSave
+from himena._descriptors import NoNeedToSave, SaveToPath
 from himena._utils import get_display_name, get_widget_class_id
 from himena._app_model import AppContext as ctx
 from himena.plugins.actions import AppActionRegistry, PluginConfigTuple
@@ -13,11 +14,11 @@ from himena.plugins._utils import type_to_expression
 from himena.types import WidgetDataModel
 
 if TYPE_CHECKING:
-    from himena.widgets import SubWindow, MainWindow
     from himena.plugins.actions import PluginConfigType
 
 _T = TypeVar("_T")
 _WIDGET_ID_TO_WIDGET_CLASS: dict[str, type] = {}
+_TO_ASSIGN = ("__module__", "__name__", "__qualname__", "__doc__", "__type_params__")
 
 
 def get_widget_class(id: str) -> type | None:
@@ -29,7 +30,7 @@ def register_widget_class(
     type_: str,
     widget_class: _T,
     priority: int = 100,
-    plugin_configs: PluginConfigType | None = None,
+    plugin_configs: "PluginConfigType | None" = None,
 ) -> _T: ...
 
 
@@ -38,7 +39,7 @@ def register_widget_class(
     type_: str,
     widget_class: None,
     priority: int = 100,
-    plugin_configs: PluginConfigType | None = None,
+    plugin_configs: "PluginConfigType | None" = None,
 ) -> Callable[[_T], _T]: ...
 
 
@@ -74,11 +75,14 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
     - `widget_activated_callback(self)`:
     - `widget_closed_callback(self)`:
     - `widget_resized_callback(self, size_old, size_new)`:
+
+    The widget class is registered to the backend it is written for: classes that
+    inherit a NiceGUI element are registered to the web backend, others to the Qt
+    backend. Set `__himena_backend__ = "web"` (or `"qt"`) to specify it explicitly.
     """
 
     def inner(wcls):
-        import himena.qt
-
+        backend = _infer_backend(wcls)
         widget_id = get_widget_class_id(wcls)
         is_multi_registration = False
         if existing_class := _WIDGET_ID_TO_WIDGET_CLASS.get(widget_id):
@@ -90,7 +94,11 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
                     f"{existing_class}; you must assign a unique ID for each class."
                 )
         _WIDGET_ID_TO_WIDGET_CLASS[widget_id] = wcls
-        himena.qt.register_widget_class(type_, wcls, priority=priority)
+        if backend.split(".")[0] == "web":
+            from himena.web.registry import register_widget_class as _register
+        else:
+            from himena.qt import register_widget_class as _register
+        _register(type_, wcls, priority=priority)
         fn = OpenDataInFunction(type_, wcls)
         reg = AppActionRegistry.instance()
         reg.add_action(fn.to_action(), is_dynamic=True)
@@ -118,35 +126,31 @@ def register_widget_class(type_, widget_class=None, priority=100, plugin_configs
 
 def widget_classes() -> MappingProxyType[str, type]:
     """Get the mapping of widget ID to widget class."""
-    from himena.qt.registry._api import _APP_TYPE_TO_QWIDGET
-
     out = {}
-    for widget_list in _APP_TYPE_TO_QWIDGET.values():
-        for item in widget_list:
-            out[item.type] = item.widget_class
+    # only look into the registries of the backends already in use
+    if (qt_api := sys.modules.get("himena.qt.registry._api")) is not None:
+        for widget_list in qt_api._APP_TYPE_TO_QWIDGET.values():
+            for item in widget_list:
+                out[item.type] = item.widget_class
+    if (web_reg := sys.modules.get("himena.web.registry")) is not None:
+        for type_, widget_class in web_reg.iter_widget_classes():
+            out[type_] = widget_class
     return MappingProxyType(out)
 
 
-def register_previewer_class(type_: str, widget_class: type):
-    """Register a widget class for previewing the given model type."""
-
-    def inner(wcls):
-        import himena.qt
-
-        widget_id = get_widget_class_id(wcls)
-        if existing_class := _WIDGET_ID_TO_WIDGET_CLASS.get(widget_id):
+def _infer_backend(wcls: type | Callable) -> str:
+    """Infer the GUI backend that the widget class (or factory) is written for."""
+    if (backend := getattr(wcls, "__himena_backend__", None)) is not None:
+        if backend not in ("qt", "web"):
             raise ValueError(
-                f"Widget class with ID {widget_id!r} already exists ({existing_class})."
+                f"`__himena_backend__` must be 'qt' or 'web', got {backend!r}."
             )
-        _WIDGET_ID_TO_WIDGET_CLASS[widget_id] = wcls
-        himena.qt.register_widget_class(type_, wcls, priority=-10)
-        fn = OpenDataInFunction(type_, wcls)
-        AppActionRegistry.instance().add_action(fn.to_action(), is_dynamic=True)
-        fn = PreviewDataInFunction(type_, wcls)
-        AppActionRegistry.instance().add_action(fn.to_action(), is_dynamic=True)
-        return type_
-
-    return inner if widget_class is None else inner(widget_class)
+        return backend
+    # a factory function is regarded as a Qt widget unless specified
+    for base in getattr(wcls, "__mro__", ()):
+        if (base.__module__ or "").split(".")[0] == "nicegui":
+            return "web"
+    return "qt"
 
 
 class OpenDataInFunction:
@@ -164,44 +168,29 @@ class OpenDataInFunction:
         )
 
     def __call__(self, model: WidgetDataModel) -> WidgetDataModel:
+        if model.save_behavior_override is not None:
+            save_behavior_override = model.save_behavior_override
+        elif isinstance(model.source, Path):
+            save_behavior_override = SaveToPath(path=model.source, ask_overwrite=True)
+        else:
+            save_behavior_override = NoNeedToSave()
         return model.with_open_plugin(
-            self._plugin_id, save_behavior_override=NoNeedToSave()
+            self._plugin_id, save_behavior_override=save_behavior_override
         )
 
+    def menu_id(self) -> str:
+        return f"/open-in/{self._type}"
+
     def to_action(self) -> Action:
+        @wraps(self, assigned=_TO_ASSIGN)
+        def self_func(model: WidgetDataModel) -> WidgetDataModel:
+            return self(model)
+
         return Action(
             id=f"open-in:{self._plugin_id}:{self._type}",
             title=self._display_name,
             tooltip=f"Open this data in {self._display_name}",
-            callback=self,
+            callback=self_func,
             enablement=self._enablement,
-            menus=[{"id": f"/open-in/{self._type}", "group": "open-in"}],
-        )
-
-
-class PreviewDataInFunction:
-    """Callable class for 'preview this data in ...' action."""
-
-    def __init__(self, type_: str, widget_class: type):
-        self._display_name = get_display_name(widget_class)
-        self._plugin_id = get_widget_class_id(widget_class)
-        self._type = type_
-
-    def __call__(self, win: SubWindow, ui: MainWindow):
-        model = win.to_model().with_open_plugin(self._plugin_id)
-        previewer = ui.add_data_model(model)
-        previewer._switch_to_file_watch_mode()
-        return None
-
-    def menu_id(self) -> str:
-        return f"/model_menu:{self._type}/preview-in"
-
-    def to_action(self) -> Action:
-        tooltip = f"Preview this data in {self._display_name}"
-        return Action(
-            id=f"preview-in:{self._plugin_id}:{self._type}",
-            title=self._display_name,
-            tooltip=tooltip,
-            callback=self,
             menus=[{"id": self.menu_id(), "group": "open-in"}],
         )

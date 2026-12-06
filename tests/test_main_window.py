@@ -1,6 +1,10 @@
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
+from concurrent.futures import Future
+import sys
+import time
+from typing import Annotated
 from unittest.mock import MagicMock
 import warnings
 
@@ -10,19 +14,45 @@ import pytest
 from himena import MainWindow, _drag
 from himena.consts import StandardType
 from himena.core import create_model
+from himena.plugins.config import config_field
+from himena.qt._qpopup_view import QPopupView
+from himena import testing
 from himena.types import ClipboardDataModel, DragDataModel, FutureInfo, WidgetConstructor, WidgetType, ParametricWidgetProtocol
-from himena.qt import MainWindowQt, drag_command
-from himena.qt._qmain_window import QMainWindow, _ext_to_filter, QChoicesDialog
+from himena.qt import MainWindowQt, drag_command, drag_files
+from himena.qt._qmain_window import QMainWindow, QChoicesDialog
 from himena.qt._qsub_window import QSubWindow, get_subwindow
-from himena.widgets import set_status_tip, notify, append_result, TabArea
+from himena.widgets import set_status_tip, show_notification, append_result, TabArea, DockWidget
 from himena.workflow._reader import LocalReaderMethod
 from himena_builtins.qt.text import QTextEdit
+from himena.plugins.install import _resolve_config_conflict
+from himena.plugins.actions import PluginConfigTuple
 
 from qtpy import QtWidgets as QtW, QtCore
 from qtpy.QtCore import Qt, QPoint
 from pytestqt.qtbot import QtBot
-
+from IPython.lib.pretty import pretty
 from himena.types import WidgetDataModel
+
+def test_repr(make_himena_ui):
+    himena_ui = make_himena_ui("mock")
+    assert isinstance(himena_ui, MainWindow)
+    repr(himena_ui)
+    pretty(himena_ui)
+    tab = himena_ui.add_tab("My Tab")
+    repr(tab)
+    pretty(tab)
+    win = tab.add_data_model(create_model("a", type="text"))
+    repr(win)
+    pretty(win)
+
+def test_norm_choices():
+    from himena.widgets._main_window import _norm_choices
+
+    assert _norm_choices(["OK"]) == [("OK", "OK")]
+    assert _norm_choices([("Yes", True), ("No", False)]) == [("Yes", True), ("No", False)]
+    with pytest.raises(ValueError):
+        _norm_choices([])
+    assert _norm_choices([], allow_zero=True) == []
 
 def test_command_palette_events(himena_ui: MainWindowQt, qtbot: QtBot):
     himena_ui.show()
@@ -37,6 +67,20 @@ def test_command_palette_events(himena_ui: MainWindowQt, qtbot: QtBot):
     qtbot.keyClick(qline, Qt.Key.Key_PageUp)
     qtbot.keyClick(qline, Qt.Key.Key_Escape)
 
+    # use the new command palette to test execution etc.
+    cmd_new = qmain._command_palette_new
+    cmd_new._update_contents()
+    qmain._show_command_palette("new")
+    qtbot.keyClick(cmd_new._line, Qt.Key.Key_Return)
+    qmain._show_command_palette("new")
+    cmd_new._list._on_clicked(cmd_new._list.model().index(0, 0))
+
+    # test command palette dialog
+    dlg = qmain._command_palette_dialog
+    dlg.set_choices([("Choice 1", 1), ("Choice 2", 2)])
+    dlg.set_title_message("Title", "Message")
+    qtbot.keyClick(dlg._line, Qt.Key.Key_C)
+
 def test_goto_widget(himena_ui: MainWindowQt, qtbot: QtBot):
     himena_ui.show()
     tab0 = himena_ui.add_tab(title="Tab 0")
@@ -47,17 +91,10 @@ def test_goto_widget(himena_ui: MainWindowQt, qtbot: QtBot):
     tab1.add_data_model(WidgetDataModel(value="d", type="text", title="D"))
     tab1.add_data_model(WidgetDataModel(value="e", type="text", title="E"))
 
-    himena_ui.exec_action("go-to-window")
-    qmain: QMainWindow = himena_ui._backend_main_window
-    qmain._goto_widget.show()
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Down)
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Up)
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Right)
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Left)
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Down)
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Return)
-    himena_ui.exec_action("go-to-window")
-    qtbot.keyClick(qmain._goto_widget, Qt.Key.Key_Escape)
+    with testing.choose_one_dialog_response(himena_ui, (0, 1)):
+        himena_ui.exec_action("go-to-window")
+    assert himena_ui.tabs.current_index == 0
+    assert himena_ui.tabs[0].current_index == 1
 
     himena_ui.exec_action("jump-to-window-1")
     himena_ui.exec_action("go-to-previous-window")
@@ -89,12 +126,26 @@ def test_register_function_in_runtime(himena_ui: MainWindowQt, qtbot: QtBot):
 def test_notification_and_status_tip(himena_ui: MainWindowQt):
     himena_ui.show()
     set_status_tip("my text", duration=0.1)
-    notify("my text", duration=0.1)
+    mock = MagicMock()
+    clicked = MagicMock()
+    with (
+        testing.notification_response(himena_ui, "Click me"),
+        testing.notification_callback(himena_ui, mock)
+    ):
+        mock.assert_not_called()
+        clicked.assert_not_called()
+        show_notification(
+            "my text", duration=0.1, title="Title",
+            callbacks={"Click me": clicked}
+        )
+    mock.assert_called_once_with("my text", "Title")
+    clicked.assert_called_once()
     himena_ui._backend_main_window._on_error(ValueError("error msg"))
     himena_ui._backend_main_window._on_error(ValueError())
     himena_ui._backend_main_window._on_error(ValueError("msg 1", "msg 2"))
     himena_ui._backend_main_window._on_warning(warnings.WarningMessage("msg", UserWarning, "file", 1))
-    himena_ui._backend_main_window._status_bar._profile_btn.click()
+    with testing.choose_one_dialog_response(himena_ui, False):
+        himena_ui._backend_main_window._status_bar._profile_btn.click()
     himena_ui._backend_main_window.setFocus()
 
 def test_dock_widget(himena_ui: MainWindow):
@@ -108,6 +159,33 @@ def test_dock_widget(himena_ui: MainWindow):
     assert dock.title == "new title"
     del himena_ui.dock_widgets[0]
     assert len(himena_ui.dock_widgets) == 0
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="Problem with popup view on macOS")
+def test_tab_focus_change(himena_ui: MainWindowQt, qtbot: QtBot):
+    himena_ui.show()
+    tab0 = himena_ui.add_tab(title="Tab 0")
+    tab0.add_data_model(WidgetDataModel(value="a", type="text", title="A"))
+    tab1 = himena_ui.add_tab(title="Tab 1")
+    tab1.add_data_model(WidgetDataModel(value="b", type="text", title="B"))
+    tab2 = himena_ui.add_tab(title="Tab 2")
+    tab2.add_data_model(WidgetDataModel(value="b", type="text", title="C"))
+    himena_ui.tabs.current_index = 1
+    assert himena_ui.tabs[1].current_index == 0
+    del himena_ui.tabs[2]
+    assert himena_ui.tabs.current_index == 1
+    assert himena_ui.tabs[1].current_index == 0
+
+    himena_ui.add_data_model_as_popup(
+        WidgetDataModel(value="a", type="text", title="A")
+    )
+    himena_ui.current_window.popup_me(force_not_editable=True)
+    parent = QtW.QApplication.focusWidget()
+    while parent is not None:
+        parent = parent.parentWidget()
+        if isinstance(parent, QPopupView):
+            break
+    assert isinstance(popup := parent, QPopupView)
+    qtbot.keyClick(popup, Qt.Key.Key_Escape)
 
 def test_setting_widget(himena_ui: MainWindow, qtbot: QtBot):
     from himena.qt.settings import QSettingsDialog
@@ -181,6 +259,170 @@ def test_setting_dialog_contents(himena_ui: MainWindowQt, qtbot: QtBot):
     keybind_edit._on_keybinding_updated("builtins:seaborn-sample:iris", "Ctrl+Alt+K")
     keybind_edit._table._update_keybinding(0, 1)
     keybind_edit._restore_default_btn.click()
+
+def test_startup_commands_panel(himena_ui: MainWindowQt, qtbot: QtBot):
+    from himena.qt.settings._startup_commands import QStartupCommandsPanel
+
+    prof = himena_ui.app_profile
+    prof.model_copy(update={"startup_commands": [("new-tab", {"x": 1})]}).save()
+    try:
+        panel = QStartupCommandsPanel(himena_ui)
+        qtbot.addWidget(panel)
+        assert panel._text_edit.toPlainText() == "new-tab"
+        panel._text_edit.setPlainText("new-tab\n\n  unknown-command-xyz \n")
+        panel._apply_changes()
+        assert "unknown-command-xyz" in panel._msg_label.text()
+        # parameters are kept
+        assert himena_ui.app_profile.startup_commands == [
+            ("new-tab", {"x": 1}),
+            ("unknown-command-xyz", None),
+        ]
+        panel._text_edit.setPlainText("new-tab")
+        panel._apply_changes()
+        assert panel._msg_label.text() == "Changes applied."
+        assert himena_ui.app_profile.startup_commands == [("new-tab", {"x": 1})]
+    finally:
+        himena_ui.app_profile.with_startup_commands([]).save()
+
+def test_plugin_list_editor_keeps_unlisted_plugins(himena_ui: MainWindowQt, qtbot: QtBot):
+    from himena.qt.settings._plugins import QPluginListEditor
+
+    # a plugin that is in the profile but has no entry point (e.g. stale package
+    # metadata) must survive "Apply", otherwise it silently disappears from the
+    # profile and its plugin config becomes orphaned.
+    prof = himena_ui.app_profile.with_plugins(
+        himena_ui.app_profile.plugins + ["my_unlisted_plugin.mod"]
+    )
+    prof.save()
+    editor = QPluginListEditor(himena_ui)
+    qtbot.addWidget(editor)
+    assert "my_unlisted_plugin.mod" not in editor._plugins_editor.get_all_plugin_places()
+    editor._apply_changes()
+    assert "my_unlisted_plugin.mod" in himena_ui.app_profile.plugins
+    assert "himena_builtins.widget_impl.favorites" in himena_ui.app_profile.plugins
+
+def test_alias_command_keybindings(himena_ui: MainWindowQt, qtbot: QtBot):
+    from app_model.types import KeyBinding
+    from himena.qt.settings._keybind_edit import QKeybindEdit, H
+    from himena.plugins.install import override_keybindings
+
+    app = himena_ui.model_app
+    # NOTE: the text representation is platform dependent (e.g. "Ctrl+Alt+L" is
+    # displayed as "Control+Option+L" on macOS), so keybindings must be compared
+    # after being normalized by app_model.
+    new_keybinding = KeyBinding.from_str("Ctrl+Alt+L")
+    aliases = list(app.iter_command_aliases("builtins:plot:line"))
+    assert len(aliases) > 0
+
+    # alias commands should not be in the command palette
+    palette_ids = {
+        item.command.id
+        for item in app.menus.get_menu(app.menus.COMMAND_PALETTE_ID)
+        if hasattr(item, "command")
+    }
+    assert "builtins:plot:line" in palette_ids
+    assert palette_ids.isdisjoint(aliases)
+
+    keybind_edit = QKeybindEdit(himena_ui)
+    qtbot.addWidget(keybind_edit)
+    table = keybind_edit._table
+    ids = [table.item(r, H.COMMAND_ID).text() for r in range(table.rowCount())]
+    # alias commands should be listed only once, as the original command
+    assert "builtins:plot:line" in ids
+    assert set(ids).isdisjoint(aliases)
+
+    # updating the keybinding must update the aliases as well
+    row = ids.index("builtins:plot:line")
+    table.item(row, H.KEYBINDING).setText(new_keybinding.to_text())
+    for cmd_id in ["builtins:plot:line", *aliases]:
+        kbd = app.keybindings.get_keybinding(cmd_id)
+        assert kbd is not None and kbd.keybinding.to_int() == new_keybinding.to_int()
+
+    # only the original command ID is stored in the profile ...
+    overrides = himena_ui.app_profile.keybinding_overrides
+    assert [ko.command_id for ko in overrides] == ["builtins:plot:line"]
+
+    # ... but it is restored for the alias commands on startup
+    app.keybindings._keymap.clear()
+    override_keybindings(app, himena_ui.app_profile)
+    for cmd_id in ["builtins:plot:line", *aliases]:
+        kbd = app.keybindings.get_keybinding(cmd_id)
+        assert kbd is not None and kbd.keybinding.to_int() == new_keybinding.to_int()
+
+    keybind_edit._restore_default_btn.click()
+    assert himena_ui.app_profile.keybinding_overrides == []
+    for cmd_id in ["builtins:plot:line", *aliases]:
+        assert app.keybindings.get_keybinding(cmd_id) is None
+
+def test_warning_filter_matching():
+    from himena.profile import AppProfile, WarningFilter
+
+    def _warning(message, category, filename):
+        return warnings.WarningMessage(message, category, filename, 10)
+
+    dep = _warning("old api", DeprecationWarning, "/path/to/my_plugin/core.py")
+    user = _warning("something", UserWarning, "/path/to/my_plugin/core.py")
+    other = _warning("old api", DeprecationWarning, "/path/to/other/core.py")
+
+    prof = AppProfile.default().with_warning_filters(
+        [WarningFilter(category="DeprecationWarning", module="my_plugin")]
+    )
+    assert prof.is_warning_filtered(dep)
+    assert not prof.is_warning_filtered(user)  # category does not match
+    assert not prof.is_warning_filtered(other)  # module does not match
+
+    # subclasses of the category also match, and the message is a regular expression
+    class MyDeprecationWarning(DeprecationWarning):
+        pass
+
+    prof = AppProfile.default().with_warning_filters(
+        [WarningFilter(category="DeprecationWarning", message="^old")]
+    )
+    assert prof.is_warning_filtered(_warning("old api", MyDeprecationWarning, "a.py"))
+    assert not prof.is_warning_filtered(_warning("new api", DeprecationWarning, "a.py"))
+
+    # invalid regular expressions never match
+    prof = AppProfile.default().with_warning_filters([WarningFilter(message="(")])
+    assert not prof.is_warning_filtered(dep)
+
+def test_warning_filter_panel(himena_ui: MainWindowQt, qtbot: QtBot):
+    from himena.profile import WarningFilter
+    from himena.qt.settings._warning_filters import QWarningFilterPanel, H
+
+    panel = QWarningFilterPanel(himena_ui)
+    qtbot.addWidget(panel)
+    assert not panel._apply_button.isEnabled()
+    panel._add_filter()
+    assert panel._apply_button.isEnabled()
+    table = panel._table
+    table._category_combo(0).setCurrentText("DeprecationWarning")
+    table.item(0, H.MODULE).setText("my_plugin")
+    panel._apply_changes()
+    assert himena_ui.app_profile.warning_filters == [
+        WarningFilter(action="ignore", category="DeprecationWarning", module="my_plugin")
+    ]
+    assert not panel._apply_button.isEnabled()
+
+    # the warning is not shown as a notification anymore
+    qmain = himena_ui._backend_main_window
+    qmain._on_warning(
+        warnings.WarningMessage(
+            "old api", DeprecationWarning, "/path/to/my_plugin/core.py", 10
+        )
+    )
+
+    # invalid regular expression should not be saved
+    table.item(0, H.MESSAGE).setText("(")
+    panel._apply_changes()
+    assert "Invalid regular expression" in panel._msg_label.text()
+    assert himena_ui.app_profile.warning_filters[0].message == ""
+
+    # a filter can be removed
+    table.item(0, H.MESSAGE).setText("")
+    table.selectRow(0)
+    panel._remove_selected_filters()
+    panel._apply_changes()
+    assert himena_ui.app_profile.warning_filters == []
 
 def test_notification(himena_ui: MainWindowQt):
     from himena.qt._qnotification import QNotificationWidget
@@ -280,15 +522,20 @@ def test_qt_main_window(himena_ui: MainWindowQt, qtbot: QtBot):
 
     # qui._process_parametric_widget
 
-def test_ext_filter():
-    assert _ext_to_filter(".txt") == "*.txt"
-    assert _ext_to_filter("") == "*"
-    assert _ext_to_filter("txt") == "*.txt"
-
 def test_qchoices_dialog(qtbot: QtBot):
     choices = [("a", 0), ("b", 1), ("c", 2)]
-    qtbot.addWidget(QChoicesDialog.make_request("title", "message", choices))
-    qtbot.addWidget(QChoicesDialog.make_request_radiobuttons("title", "message", choices))
+    dlg = QChoicesDialog.new_dialog("title", "message")
+    dlg.setup_buttons(choices)
+
+    dlg = QChoicesDialog.new_dialog("title", "message")
+    dlg.setup_radiobuttons(choices)
+
+    cb = dlg.set_result_callback(0, True)
+    cb()
+
+    with dlg._exec_context():
+        pass
+
 
 def test_private_functions():
     from himena.widgets._main_window import _short_repr, _format_exceptions
@@ -343,6 +590,14 @@ def test_tab_drop_event(himena_ui: MainWindowQt, sample_dir: Path):
     drag.getter()
     mock.assert_called_once()
 
+    drag_files([sample_dir / "table.csv"], source=win.widget, exec=False, desc="desc ...")
+    drag_files(
+        sample_dir / "table.csv",
+        source=win.widget,
+        exec=False,
+        plugin="himena_builtins.io.read_as_pandas_dataframe",
+    )
+
 def test_action_hint(himena_ui: MainWindowQt, sample_dir: Path):
     from himena.plugins import when_command_executed, when_reader_used
 
@@ -382,11 +637,12 @@ def test_action_hint(himena_ui: MainWindowQt, sample_dir: Path):
     assert len(menu.actions()) == 3 + len(suggestions)
 
     repr(himena_ui.action_hint_registry)
-    for hint in himena_ui.action_hint_registry.iter_all():
-        himena_ui.current_window = win
-        hint.suggestion.get_title(himena_ui)
-        hint.suggestion.get_tooltip(himena_ui)
-        hint.suggestion.execute(himena_ui, win.to_model().workflow.last())
+    with testing.choose_one_dialog_response(himena_ui, ";"):
+        for hint in himena_ui.action_hint_registry.iter_all():
+            himena_ui.current_window = win
+            hint.suggestion.get_title(himena_ui)
+            hint.suggestion.get_tooltip(himena_ui)
+            hint.suggestion.execute(himena_ui, win.to_model().workflow.last())
 
 def test_custom_object_type_map(make_himena_ui):
     himena_ui: MainWindow = make_himena_ui("mock")
@@ -399,8 +655,212 @@ def test_custom_object_type_map(make_himena_ui):
     def add_my_type(value):
         if isinstance(value, MyType):
             return "text", value.value, None
-        return None
 
     himena_ui.add_object(MyType(value="Hello World"))
     assert himena_ui.current_model.value == "Hello World"
     assert himena_ui.current_model.type == "text"
+
+def test_remote_file(make_himena_ui):
+    himena_ui: MainWindow = make_himena_ui("mock")
+    himena_ui.run_script("https://gist.github.com/hanjinliu/ba5e58edfe2f912899cb5e2b9dc404ec")
+
+def test_single_window_mode(make_himena_ui):
+    himena_ui: MainWindow = make_himena_ui("mock")
+    assert len(himena_ui.windows) == 0
+    himena_ui.add_data_model(create_model("a", type="text", title="single").use_tab())
+    assert himena_ui.tabs[0].is_single_window
+    assert himena_ui.tabs[0].name == "single"
+    assert himena_ui.windows[0].title == "single"
+    himena_ui.add_data_model(create_model("b", type="text"))
+
+    # new tab should be created
+    assert len(himena_ui.tabs) == 2
+    assert himena_ui.tabs[0].is_single_window
+    assert not himena_ui.tabs[1].is_single_window
+    assert himena_ui.tabs[1][0].value == "b"
+
+    # reuse the non-single-window tab
+    himena_ui.tabs.current_index = 0
+    himena_ui.add_data_model(create_model("c", type="text"))
+    assert len(himena_ui.tabs) == 2
+
+    # rename
+    himena_ui.tabs[0].name = "renamed"
+    assert himena_ui.tabs[0].name == "renamed"
+    assert himena_ui.tabs[0][0].title == "renamed"
+    himena_ui.tabs[0][0].title = "renamed2"
+    assert himena_ui.tabs[0].name == "renamed2"
+    assert himena_ui.tabs[0][0].title == "renamed2"
+
+@pytest.mark.parametrize("backend", ["mock", "qt"])
+def test_model_as_dock_widget(make_himena_ui, backend):
+    himena_ui: MainWindow = make_himena_ui(backend)
+    dock = himena_ui.add_data_model(
+        create_model("a", type="text", title="Title").use_dock_widget(area="bottom")
+    )
+    assert isinstance(dock, DockWidget)
+    assert dock.title == "Title"
+    assert len(himena_ui.dock_widgets) == 1
+    assert himena_ui.dock_widgets[0] == dock
+
+def test_process_future(make_himena_ui):
+    himena_ui: MainWindow = make_himena_ui("mock")
+    future = Future()
+    future.set_result(create_model("a", type="text"))
+    FutureInfo(type_hint=WidgetDataModel, top_left=(10, 10)).set(future)
+    himena_ui.model_app._future_done_callback(future)
+
+def test_dialog(himena_ui: MainWindowQt, qtbot: QtBot):
+    himena_ui.show()
+    himena_ui._backend_main_window._add_widget_to_dialog_no_exec(QtW.QWidget(), "title")
+    with testing.user_input_response(himena_ui, {"x": 3, "y": 0.6}):
+        responce = himena_ui.exec_user_input_dialog(
+            {"x": int, "y": Annotated[float, {"min": 0.0, "max": 1.0}]},
+            title="My Dialog",
+        )
+    assert responce == {"x": 3, "y": 0.6}
+
+    def func(boolean: bool, tuple_val: tuple[int, float]) -> str:
+        return f"{boolean}, {tuple_val}"
+
+    with testing.user_input_response(himena_ui, {"boolean": True, "tuple_val": (5, 0.2)}):
+        responce = himena_ui.exec_user_input_dialog(func)
+    assert responce == "True, (5, 0.2)"
+
+    with testing.user_string_input_response(himena_ui, "my input", "choice"):
+        responce = himena_ui.exec_user_string_input_dialog(
+            title="Input Dialog",
+            message="Please enter something:",
+        )
+    assert responce.input == "my input"
+    assert responce.choice is not None
+
+def test_subwindow_mouse_move(himena_ui: MainWindowQt, qtbot: QtBot):
+    tab = himena_ui.add_tab()
+    win = tab.add_widget(QTextEdit())
+    qmain = himena_ui._backend_main_window
+    qarea = qmain._tab_widget.widget_area(0)
+    assert qarea is not None
+    sub = qarea.currentSubWindow()
+    assert sub is not None
+
+    pos0 = sub._title_bar.rect().center()
+    pos1 = pos0 + QPoint(4, 3)
+    qarea._mouse_move_event(Qt.MouseButton.LeftButton, pos0)
+    qarea._mouse_move_event(Qt.MouseButton.RightButton, pos0)
+    qarea._mouse_move_event(Qt.MouseButton.MiddleButton, pos0)
+    qarea._last_drag_pos = pos0
+    qarea._mouse_move_event(Qt.MouseButton.LeftButton, pos1)
+    qarea._mouse_move_event(Qt.MouseButton.RightButton, pos1)
+    qarea._mouse_move_event(Qt.MouseButton.MiddleButton, pos1)
+
+    qarea._mouse_release_event(Qt.MouseButton.LeftButton, pos1)
+    qarea._mouse_move_event(Qt.MouseButton.RightButton, pos0)
+    qarea._last_drag_pos = pos0
+    qarea._mouse_release_event(Qt.MouseButton.RightButton, pos1)
+
+    sub.set_single_window_mode()
+
+def test_resolve_config_conflict():
+    @dataclass
+    class ConfigA:
+        a: int = config_field(default=1, label="A")
+
+    default = {
+        "config-1": PluginConfigTuple(
+            title="Config 1",
+            config=ConfigA(a=3),
+            config_class=ConfigA,
+        )
+    }
+    incoming = {
+        "test-plugin": {
+            "config-1": {
+                "value": {"a": 2},
+                "label": "Config New",
+            }
+        }
+    }
+    _resolve_config_conflict(incoming, default)
+    assert incoming["test-plugin"]["config-1"]["value"]["a"] == 2
+    assert incoming["test-plugin"]["config-1"]["label"] == "Config New"
+
+def test_dock_closed_callback(himena_ui: MainWindowQt, qtbot: QtBot):
+    from magicgui.widgets import Label
+    from himena.qt._qdock_widget import QDockWidget
+
+    mock = MagicMock()
+    class MyWidget(Label):
+        def widget_closed_callback(self):
+            mock()
+
+    widget = MyWidget(value="Test")
+    dock = himena_ui.add_dock_widget(widget)
+    mock.assert_not_called()
+    qdock = dock.widget.native.parentWidget()
+    assert isinstance(qdock, QDockWidget)
+    qdock._titlebar._close_button.click()
+    assert mock.call_count == 1
+
+def test_dock_widget_floating(himena_ui: MainWindowQt):
+    from qtpy.QtCore import Qt
+    from qtpy import QtGui
+    from magicgui.widgets import Label
+    from himena.qt._qdock_widget import QDockWidget
+
+    dock = himena_ui.add_dock_widget(Label(value="Test"))
+    qdock = dock.widget.native.parentWidget()
+    assert isinstance(qdock, QDockWidget)
+    qdock.setFloating(True)
+    assert qdock.isFloating()
+    # floating dock widget must be a normal window, not a Qt.Tool window, so that
+    # it works even under SSH X11 forwarding.
+    flags = qdock.windowFlags()
+    assert (flags & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Window
+    assert flags & Qt.WindowType.FramelessWindowHint  # but stays frameless
+    # the floating dock widget is frameless, thus the border must be painted
+    qdock.setProperty("borderColor", QtGui.QColor("red"))
+    qdock.resize(100, 60)
+    assert qdock.grab().toImage().pixelColor(0, 0).name() == "#ff0000"
+    qdock.setFloating(False)
+    assert not qdock.isFloating()
+
+def test_builtin_clipboard_readers():
+    from himena_builtins import io as builtin_io
+
+    assert builtin_io.read_clipboard_text(ClipboardDataModel(text="Text")) is not None
+    assert builtin_io.read_clipboard_html(ClipboardDataModel(html="<p>HTML</p>")) is not None
+    assert builtin_io.read_clipboard_image(ClipboardDataModel(image=np.zeros((10, 10, 3), dtype=np.uint8))) is not None
+
+def test_file_change(himena_ui: MainWindowQt, tmpdir):
+    tmpdir = Path(tmpdir)
+    file_path = tmpdir / "test.txt"
+    file_path.write_text("ABC")
+    himena_ui.read_file(file_path)
+    time.sleep(0.02)
+    win = himena_ui.current_window
+    with testing.notification_response(himena_ui, "Dismiss"):
+        file_path.write_text("DEF")
+        file_path.touch()
+        himena_ui._window_activated()
+    assert win.to_model().value == "ABC"
+
+    time.sleep(0.02)
+    win = himena_ui.current_window
+    with testing.notification_response(himena_ui, "Reload"):
+        file_path.write_text("AAA")
+        file_path.touch()
+        himena_ui._window_activated()
+    assert win.to_model().value == "AAA"
+
+def test_file_delete(himena_ui: MainWindowQt, tmpdir):
+    tmpdir = Path(tmpdir)
+    file_path = tmpdir / "test.txt"
+    file_path.write_text("ABC")
+    himena_ui.read_file(file_path)
+    time.sleep(0.02)
+    assert len(himena_ui.windows) == 1
+    with testing.notification_response(himena_ui, "Close"):
+        file_path.unlink()
+        himena_ui._window_activated()
+    assert len(himena_ui.windows) == 0

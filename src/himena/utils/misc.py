@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import (
     TypeVar,
@@ -11,11 +12,14 @@ from typing import (
     Literal,
 )
 import numpy as np
+from urllib.parse import urlparse
 
 _C = TypeVar("_C", bound=type)
 
 if TYPE_CHECKING:
     _F = TypeVar("_F", bound=Callable)
+
+    PathOrPaths = str | Path | list[str | Path]
 
     @overload
     def lru_cache(maxsize: int = 128, typed: bool = False) -> Callable[[_F], _F]: ...
@@ -229,3 +233,107 @@ def _table_to_latex(table: np.ndarray) -> str:
     latex += "\\hline\n"
     latex += "\\end{tabular}"
     return latex
+
+
+def is_url_string(s: str) -> bool:
+    """Check if a string is a URL."""
+    url_pattern = re.compile(
+        r"^(https?|ftp)://"  # http:// or https:// or ftp://
+        r"(([A-Za-z0-9-]+\.)+[A-Za-z]{2,6}"  # domain...
+        r"|"
+        r"localhost"  # localhost...
+        r"|"
+        r"(\d{1,3}\.){3}\d{1,3})"  # ...or ipv4
+        r"(:\d+)?"  # optional port
+        r"(\/\S*)?$"  # optional path
+    )
+    return bool(url_pattern.match(s))
+
+
+def is_absolute_file_path_string(s: str) -> bool:
+    """Check if a string is an absolute file path."""
+    try:
+        return Path(s).is_absolute()
+    except Exception:
+        return False
+
+
+def norm_paths(file_paths: PathOrPaths) -> list[Path | list[Path]]:
+    if isinstance(file_paths, (str, Path)):
+        file_paths = [file_paths]
+    out = []
+    for file_path in file_paths:
+        if isinstance(file_path, (str, Path)):
+            file_path = Path(file_path)
+        else:
+            file_path = [Path(p) for p in file_path]
+        out.append(file_path)
+    return out
+
+
+def ext_to_filter(ext: str) -> str:
+    """Convert a file extension to a file filter string for dialogs."""
+    if ext.startswith("."):
+        return f"*{ext}"
+    elif ext == "":
+        return "*"
+    else:
+        return f"*.{ext}"
+
+
+def fetch_text_from_url(url: str) -> str:
+    """Fetch text content from a URL.
+
+    Parameters
+    ----------
+    url : str
+        The URL to fetch text content from.
+    """
+    import requests
+
+    url = _git_provider_url_to_raw_url(url)
+    try:
+        response = requests.get(url)
+        response.raise_for_status()
+        return response.text
+    except requests.RequestException as e:
+        raise ValueError(f"Error fetching URL {url}: {e}") from e
+
+
+def _git_provider_url_to_raw_url(filename: str) -> str:
+    """Convert a git provider's URL to a raw file URL.
+
+    A git provider could be GitHub URL, GitHub Gist URL, or GitLab URL.
+
+    Parameters
+    ----------
+    filename : str
+        The git provider URL to convert.
+    """
+    parsed_url = urlparse(filename)
+    # For a GitLab file URL that contains `blob/` replace with `raw`
+    if "gitlab" in parsed_url.netloc:
+        return filename.replace("blob/", "raw/")
+    # For GitHub gists, we need to substitute `githubusercontent` and
+    # append `/raw` to get the raw content
+    if parsed_url.netloc == "gist.github.com":
+        base_url = filename.replace("gist.github.com", "gist.githubusercontent.com")
+        if not base_url.endswith("/raw"):
+            if "#" in base_url:
+                # Split at fragment and add /raw before it
+                parts = base_url.split("#")
+                base_url = f"{parts[0]}/raw" + (
+                    f"#{parts[1]}" if len(parts) > 1 else ""
+                )
+            else:
+                base_url += "/raw"
+        return base_url
+
+    # For GitHub repository URLs, substitute `raw.githubusercontent.com` and `r"/refs/heads/"`
+    if parsed_url.netloc == "github.com":
+        return filename.replace("github.com", "raw.githubusercontent.com").replace(
+            "/blob/", r"/refs/heads/"
+        )
+
+    # Return filename if no match is found for a git provider
+    return filename

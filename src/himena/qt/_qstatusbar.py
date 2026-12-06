@@ -1,56 +1,70 @@
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING
 from qtpy import QtWidgets as QtW, QtCore
-from himena.profile import profile_dir
+from himena.profile import profile_dir, is_standalone_app
 
 if TYPE_CHECKING:
     from himena.qt._qmain_window import QMainWindow
 
 
 class QStatusBar(QtW.QStatusBar):
+    """Custom status bar."""
+
     def __init__(self, parent: QMainWindow):
         super().__init__(parent)
-        self._corner_widget = QtW.QWidget(self)
-        layout = QtW.QHBoxLayout(self._corner_widget)
-        layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        layout.setContentsMargins(4, 0, 4, 0)
-        self._profile_btn = QtW.QPushButton(f"{parent._app.name}")
-        self._profile_btn.setToolTip("Application profile")
-        self._profile_btn.setObjectName("profileButton")
-        self._profile_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self._profile_btn.clicked.connect(self._open_profile_info)
-        layout.addWidget(self._profile_btn)
+        self._profile_btn = btn = QtW.QPushButton(f"{parent._app.name}")
+        btn.setToolTip("Application profile")
+        btn.setObjectName("profileButton")
+        btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(self._open_profile_info)
+        btn.setSizePolicy(QtW.QSizePolicy.Policy.Maximum, QtW.QSizePolicy.Policy.Fixed)
 
-        self.layout().setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        self.layout().addWidget(self._corner_widget)
-        self._profile_info: QProfileInfo | None = None
+        # NOTE: status bar already has a size grip.
+        self.addPermanentWidget(btn)
+
+        # stand-alone app only has one profile, so we hide the profile button.
+        if is_standalone_app() or len(list(profile_dir().iterdir())) <= 1:
+            btn.hide()
+
+    def parentWidget(self) -> QMainWindow:
+        return super().parentWidget()
 
     def _open_profile_info(self) -> None:
         """Open the profile info."""
-        self._profile_info = info = QProfileInfo(self._profile_btn.text())
-        info.setParent(self, QtCore.Qt.WindowType.Popup)
-        info.show()
-        info.move(
-            self._profile_btn.mapToGlobal(QtCore.QPoint(0, 0))
-            - QtCore.QPoint(0, info.height())
-        )
-
-
-class QProfileInfo(QtW.QWidget):
-    def __init__(self, current_profile_name: str):
-        super().__init__()
-        label_texts = []
+        cur = self._profile_btn.text()
+        choices: list[tuple[str, str]] = []
         for path in profile_dir().iterdir():
-            if path.stem == current_profile_name:
-                label_texts.append(f"&gt; <b>{path.stem}</b>")
+            if path.stem == cur:
+                choices.append((f"{cur} (current)", cur))
             else:
-                label_texts.append(f"&nbsp;&nbsp; {path.stem}")
-        label_text = "<br>".join(label_texts)
-        label = QtW.QLabel(label_text)
-        label.setTextFormat(QtCore.Qt.TextFormat.RichText)
-        label.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextBrowserInteraction
-        )
-        layout = QtW.QVBoxLayout(self)
-        layout.addWidget(label)
+                choices.append((path.stem, path.stem))
+
+        ui = self.parentWidget()._himena_main_window
+        if resp := ui.exec_choose_one_dialog(
+            message="Choose another profile to open an new window with it.",
+            choices=choices,
+            how="palette",
+        ):
+            socket = ui.socket_info
+            if resp != cur:
+                if len(list(ui.iter_windows())) == 0 or ui.exec_choose_one_dialog(
+                    title="Close this app?",
+                    message="There are still windows open. Do you want to keep this application open?",
+                    choices=[("Yes, keep it open", False), ("No, close", True)],
+                    how="buttons",
+                ):
+                    ui.close()
+                else:
+                    ui.set_status_tip(
+                        f"Launching a new application with the profile {resp!r}",
+                        duration=5,
+                    )
+            else:
+                ui.set_status_tip(
+                    "Launching a new application with the same profile", duration=5
+                )
+            subprocess.Popen(
+                ["himena", resp, "--port", str(socket.port), "--host", socket.host],
+            )

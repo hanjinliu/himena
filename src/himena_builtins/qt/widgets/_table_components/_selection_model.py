@@ -59,10 +59,9 @@ class SelectionModel:
         self._current_index = Index(*index)
 
     @property
-    def current_range(self) -> tuple[slice, slice] | None:
+    def current_range(self) -> Range | None:
         if len(self._ranges) > 0:
             return self._ranges[-1]
-        return None
 
     @property
     def start(self) -> Index | None:
@@ -117,7 +116,6 @@ class SelectionModel:
             self._row_selection_indices.add(len(self._ranges) - 1)
         elif column:
             self._col_selection_indices.add(len(self._ranges) - 1)
-        return None
 
     def update_last(self, range: Range, row: bool = False, col: bool = False) -> None:
         """Update the last range with new one."""
@@ -131,7 +129,6 @@ class SelectionModel:
             self._row_selection_indices.add(len(self._ranges) - 1)
         elif col:
             self._col_selection_indices.add(len(self._ranges) - 1)
-        return None
 
     def contains(self, index: tuple[int, int]) -> bool:
         """Whether the index is in the selection."""
@@ -154,7 +151,6 @@ class SelectionModel:
         self._ranges.clear()
         self._row_selection_indices.clear()
         self._col_selection_indices.clear()
-        return None
 
     def is_jumping(self) -> bool:
         """Whether the selection is jumping or not."""
@@ -167,14 +163,12 @@ class SelectionModel:
     def set_ctrl(self, on: bool) -> None:
         """Equivalent to pressing Ctrl."""
         self._ctrl_on = bool(on)
-        return None
 
     def set_shift(self, on: bool) -> None:
         """Equivalent to pressing Shift."""
         self._shift_on = bool(on)
         if on and self._selection_start is None:
             self._selection_start = self._current_index
-        return None
 
     def jump_to(self, r: int, c: int):
         """Emulate mouse click at cell (r, c)."""
@@ -223,7 +217,6 @@ class SelectionModel:
 
         self.update_last((rsl, csl), row=row, col=col)
         self.moved.emit(src, dst)
-        return None
 
     def move(self, dr: int, dc: int, allow_header: bool = False):
         """Move by (dr, dc) cells."""
@@ -245,6 +238,14 @@ class SelectionModel:
     def move_limited(self, dr: int, dc: int, nr: int, nc: int):
         """Move by (dr, dc) cells within the range of (nr, nc)."""
         r, c = self._current_index
+        r_new = _move_limited_one(r, dr, nr)
+        c_new = _move_limited_one(c, dc, nc)
+        return self.move_to(r_new, c_new)
+
+
+def _move_limited_one(r: int, dr: int, nr: int):
+    if r < nr:
         r = min(max(0, r + dr), nr - 1)
-        c = min(max(0, c + dc), nc - 1)
-        return self.move_to(r, c)
+    else:  # already out of range
+        r = max(0, r + dr)
+    return r

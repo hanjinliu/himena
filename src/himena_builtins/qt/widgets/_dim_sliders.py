@@ -4,7 +4,6 @@ from typing import Literal
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 from magicgui import widgets as mgw
 from himena.standards import model_meta
-from himena.qt._utils import qsignal_blocker
 from himena.consts import MonospaceFontFamily
 
 
@@ -117,7 +116,7 @@ class QDimsSlider(QtW.QWidget):
         for slider, val in zip(self._sliders, value):
             if val == -1:  # flattened axis, no need to update slider
                 continue
-            with qsignal_blocker(slider):
+            with QtCore.QSignalBlocker(slider):
                 slider._slider.setValue(val)
 
     def axis_names(self) -> list[str]:
@@ -232,13 +231,16 @@ class _QAxisSlider(QtW.QWidget):
         else:
             return super().mouseDoubleClickEvent(a0)
 
-    def _on_prev_clicked(self):
+    def increment_value(self, val: int):
         self._stop_play()
-        self._slider.setValue(max(self._slider.value() - 1, 0))
+        new_val = self._slider.value() + val
+        self._slider.setValue(min(max(new_val, 0), self._slider.maximum()))
+
+    def _on_prev_clicked(self):
+        self.increment_value(-1)
 
     def _on_next_clicked(self):
-        self._stop_play()
-        self._slider.setValue(min(self._slider.value() + 1, self._slider.maximum()))
+        self.increment_value(1)
 
     def _on_play_timer_timeout(self):
         if self._play_btn.isChecked():

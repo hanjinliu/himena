@@ -14,8 +14,8 @@ from qtpy.QtCore import Qt, QPoint
 _Ctrl = Qt.KeyboardModifier.ControlModifier
 
 
-def test_table_edit(qtbot: QtBot):
-    with _get_tester() as tester:
+def test_table_edit(himena_ui: MainWindow, qtbot: QtBot):
+    with _get_tester(himena_ui) as tester:
         tester.update_model(value=[["a", "b"], [0, 1]])
         tester.cycle_model()
         qtbot.addWidget(tester.widget)
@@ -34,6 +34,7 @@ def test_table_edit(qtbot: QtBot):
         qtbot.keyClick(tester.widget, Qt.Key.Key_Delete)
         qtbot.keyClick(tester.widget, Qt.Key.Key_F, modifier=_Ctrl)
         tester.widget.resize(100, 100)
+        tester.widget._auto_resize_columns()
         tester.widget._insert_row_above()
         tester.widget.undo()
         tester.widget.redo()
@@ -59,11 +60,31 @@ def test_table_edit(qtbot: QtBot):
         qtbot.keyClick(tester.widget, Qt.Key.Key_E)
         tester.widget._horizontal_header._update_press_release(Qt.KeyboardModifier.ControlModifier)
 
-def test_moving_in_table(qtbot: QtBot):
-    with _get_tester() as tester:
+        tester.widget._set_status_tip_for_text("a", ctrl_down=False)
+        tester.widget._set_status_tip_for_text("b", ctrl_down=True)
+        tester.widget._set_status_tip_for_text("", ctrl_down=False)
+        tester.widget._set_status_tip_for_text("", ctrl_down=True)
+        tester.widget._mouse_track.last_click_pos = QPoint(20, 10)
+        tester.widget._mouse_track.last_drag_pos = QPoint(20, 10)
+        assert tester.widget._mouse_track.is_close_to(QPoint(20, 11))
+        for last_btn in [None, "left", "right", "middle"]:
+            tester.widget._mouse_track.last_button = last_btn
+            tester.widget._mouse_move_event(QPoint(10, 10), ctrl_down=False)
+            tester.widget._mouse_move_event(QPoint(10, 20), ctrl_down=False)
+            tester.widget._mouse_move_event(QPoint(10, 10), ctrl_down=True)
+            tester.widget._mouse_move_event(QPoint(10, 20), ctrl_down=True)
+        tester.widget._mouse_press_event(QPoint(10, 10), Qt.MouseButton.LeftButton)
+        tester.widget._mouse_press_event(QPoint(10, 10), Qt.MouseButton.RightButton)
+        tester.widget._mouse_press_event(QPoint(10, 10), Qt.MouseButton.MiddleButton)
+
+def test_moving_in_table(himena_ui: MainWindow, qtbot: QtBot):
+    with _get_tester(himena_ui) as tester:
         qtbot.addWidget(tester.widget)
         tester.widget.show()
         tester.update_model(value=[["a", "b"], ["c", "bc"]])
+        tester.widget.model().data(tester.widget.model().index(0, 0), Qt.ItemDataRole.ToolTipRole)
+        tester.widget.model().data(tester.widget.model().index(0, 0), Qt.ItemDataRole.StatusTipRole)
+        tester.widget.model().data(tester.widget.model().index(0, 0), Qt.ItemDataRole.DecorationRole)
         tester.cycle_model()
         qtbot.addWidget(tester.widget)
         tester.widget.selection_model.current_index = (0, 0)
@@ -80,8 +101,8 @@ def test_moving_in_table(qtbot: QtBot):
         qtbot.keyClick(tester.widget, Qt.Key.Key_PageUp)
         qtbot.keyClick(tester.widget, Qt.Key.Key_PageDown)
 
-def test_find_table(qtbot: QtBot):
-    with _get_tester() as tester:
+def test_find_table(himena_ui: MainWindow, qtbot: QtBot):
+    with _get_tester(himena_ui) as tester:
         tester.update_model(value=[["a", "b"], ["c", "bc"]])
         tester.cycle_model()
         qtbot.addWidget(tester.widget)
@@ -94,17 +115,17 @@ def test_find_table(qtbot: QtBot):
         finder._btn_next.click()
         finder._btn_prev.click()
 
-def test_table_view_accepts_table_like(qtbot):
-    table.test_accepts_table_like(_get_tester())
+def test_table_view_accepts_table_like(himena_ui: MainWindow):
+    table.test_accepts_table_like(_get_tester(himena_ui))
 
-def test_table_view_current_position(qtbot):
-    table.test_current_position(_get_tester())
+def test_table_view_current_position(himena_ui: MainWindow):
+    table.test_current_position(_get_tester(himena_ui))
 
-def test_table_view_selections(qtbot):
-    table.test_selections(_get_tester())
+def test_table_view_selections(himena_ui: MainWindow):
+    table.test_selections(_get_tester(himena_ui))
 
-def test_copy_and_paste(qtbot: QtBot):
-    tester = _get_tester()
+def test_copy_and_paste(himena_ui: MainWindow, qtbot: QtBot):
+    tester = _get_tester(himena_ui)
     qtbot.addWidget(tester.widget)
     tester.update_model(value=[["a", "b"], ["c", "bc"]])
     tester.widget.selection_model.current_index = (0, 0)
@@ -113,7 +134,7 @@ def test_copy_and_paste(qtbot: QtBot):
     tester.widget._copy_as_markdown()
     tester.widget._copy_as_html()
     tester.widget._copy_as_rst()
-    tester.widget._copy_to_clipboard()
+    tester.widget._copy_as_tsv()
     QApplication.processEvents()
     tester.widget.selection_model.current_index = (1, 1)
     tester.widget.selection_model.set_ranges([(slice(1, 2), slice(1, 2))])
@@ -124,14 +145,14 @@ def test_copy_and_paste(qtbot: QtBot):
     assert_equal(tester.widget.to_model().value, [["a", "a", "a"], ["a", "a", "a"]])
     tester.update_model(value=[["a", "b"], ["c", "bc"]])
     tester.widget.selection_model.set_ranges([(slice(0, 2), slice(0, 1))])
-    tester.widget._copy_to_clipboard()
+    tester.widget._copy_as_tsv()
     QApplication.processEvents()
     tester.widget.selection_model.set_ranges([(slice(0, 2), slice(1, 2))])
     tester.widget._paste_from_clipboard()
     assert_equal(tester.widget.to_model().value, [["a", "a"], ["c", "c"]])
 
-def _get_tester():
-    return WidgetTester(QSpreadsheet())
+def _get_tester(himena_ui: MainWindow):
+    return WidgetTester(QSpreadsheet(himena_ui))
 
 def test_commands(himena_ui: MainWindow):
     model = WidgetDataModel(
@@ -147,6 +168,7 @@ def test_commands(himena_ui: MainWindow):
         metadata=TableMeta(selections=[((0, 1), (1, 2))], separator=",")
     )
     himena_ui.add_data_model(model)
+    himena_ui.exec_action("builtins:table:copy-as-tsv")
     himena_ui.exec_action("builtins:table:copy-as-csv")
     himena_ui.exec_action("builtins:table:copy-as-markdown")
     himena_ui.exec_action("builtins:table:copy-as-html")
@@ -175,9 +197,35 @@ def test_commands(himena_ui: MainWindow):
     widget._selection_model.set_ranges([(slice(1, 3), slice(1, 2))])
     widget._measure()
 
-def test_large_data(qtbot: QtBot):
+    # test copy with multiple selections
+    model = WidgetDataModel(
+        value=[["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]],
+        type=StandardType.TABLE,
+        metadata=TableMeta(
+            selections=[((0, 2), (0, 1)), ((0, 1), (2, 3))],
+            separator=",",
+        )
+    )
+    himena_ui.add_data_model(model)
+    himena_ui.exec_action("builtins:table:copy-as-csv")
+    himena_ui.exec_action("builtins:table:crop")
+
+    model = WidgetDataModel(
+        value=[["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]],
+        type=StandardType.TABLE,
+        metadata=TableMeta(
+            selections=[((0, 1), (0, 2)), ((2, 3), (0, 2))],
+            separator=",",
+        )
+    )
+    himena_ui.add_data_model(model)
+    himena_ui.exec_action("builtins:table:copy-as-csv")
+    himena_ui.exec_action("builtins:table:crop")
+
+
+def test_large_data(himena_ui: MainWindow, qtbot: QtBot):
     # initialize with a large data
-    ss = QSpreadsheet()
+    ss = QSpreadsheet(himena_ui)
     qtbot.addWidget(ss)
     ss.update_model(
         WidgetDataModel(
@@ -189,7 +237,7 @@ def test_large_data(qtbot: QtBot):
     assert ss.model().columnCount() == 101
 
     # paste a large data
-    ss = QSpreadsheet()
+    ss = QSpreadsheet(himena_ui)
     qtbot.addWidget(ss)
     ss.update_model(WidgetDataModel(value=[["a"]], type=StandardType.TABLE))
     ss.setCurrentIndex(ss.model().index(0, 0))
@@ -209,9 +257,9 @@ def test_large_data(qtbot: QtBot):
     assert ss.model().rowCount() == 184
     assert ss.model().columnCount() == 195
 
-def test_table_deletion_at_edges(qtbot: QtBot):
+def test_table_deletion_at_edges(himena_ui: MainWindow, qtbot: QtBot):
     # test deleting at the edges of the table
-    ss = QSpreadsheet()
+    ss = QSpreadsheet(himena_ui)
     qtbot.addWidget(ss)
     # "a" "b" ""
     # "c" [d] "e" <- delete this cell
@@ -253,9 +301,9 @@ def test_table_deletion_at_edges(qtbot: QtBot):
     ss._delete_selection()
     assert_equal(ss.to_model().value, [["a", "b"]])
 
-def test_copy_on_write(qtbot: QtBot):
+def test_copy_on_write(himena_ui: MainWindow, qtbot: QtBot):
     # test copy on write
-    ss = QSpreadsheet()
+    ss = QSpreadsheet(himena_ui)
     qtbot.addWidget(ss)
     with WidgetTester(ss) as tester:
         array_orig = np.array([["a", "b"], ["c", "d"]], dtype=np.dtypes.StringDType())
@@ -265,35 +313,35 @@ def test_copy_on_write(qtbot: QtBot):
         assert_equal(ss.to_model().value, [["a", ""], ["c", "d"]])
         assert_equal(array_orig, [["a", "b"], ["c", "d"]])
 
-        ss_other = QSpreadsheet()
+        ss_other = QSpreadsheet(himena_ui)
         ss_other.update_model(ss.to_model())
         ss._selection_model.set_ranges([(slice(0, 1), slice(0, 1))])
         ss._delete_selection()
         assert_equal(ss.to_model().value, [["", ""], ["c", "d"]])
         assert_equal(ss_other.to_model().value, [["a", ""], ["c", "d"]])
 
-def test_header_view(qtbot: QtBot):
+def test_header_view(himena_ui: MainWindow, qtbot: QtBot):
     from himena_builtins.qt.widgets._table_components._header import (
         QHorizontalHeaderView,
         QVerticalHeaderView,
     )
-    header = QHorizontalHeaderView(QSpreadsheet())
+    header = QHorizontalHeaderView(QSpreadsheet(himena_ui))
     qtbot.addWidget(header)
     header._on_section_clicked(0)
     header._on_section_pressed(0)
     header._on_section_entered(1)
     header.visualRectAtIndex(0)
 
-    header = QVerticalHeaderView(QSpreadsheet())
+    header = QVerticalHeaderView(QSpreadsheet(himena_ui))
     qtbot.addWidget(header)
     header._on_section_clicked(0)
     header._on_section_pressed(0)
     header._on_section_entered(1)
     header.visualRectAtIndex(0)
 
-def test_table_view_mouse_interaction(qtbot: QtBot):
+def test_table_view_mouse_interaction(himena_ui: MainWindow, qtbot: QtBot):
 
-    ss = QSpreadsheet()
+    ss = QSpreadsheet(himena_ui)
     qtbot.addWidget(ss)
     ss.show()
     ss.update_model(create_table_model(value=["a", "b"]))
@@ -307,3 +355,81 @@ def test_table_view_mouse_interaction(qtbot: QtBot):
     qtbot.mousePress(ss, Qt.MouseButton.RightButton, pos=QPoint(5, 5))
     qtbot.mouseMove(ss, pos=QPoint(35, 55))
     qtbot.mouseRelease(ss, Qt.MouseButton.RightButton, pos=QPoint(35, 55))
+
+def test_table_sort(himena_ui: MainWindow, qtbot: QtBot):
+    ss = QSpreadsheet(himena_ui)
+    qtbot.addWidget(ss)
+    ss.show()
+    ss.update_model(create_table_model(value=[["b", 2], ["a", 1], ["c", 3]]))
+    ss.selection_model.set_ranges([(slice(0, 1), slice(0, 1))])
+    ss._sort_table_by_column()
+    # value itself should not change
+    assert_equal(ss.to_model().value, [["b", 2], ["a", 1], ["c", 3]])
+
+    def _data_displayed():
+        _model = ss.model()
+        out = np.zeros_like(_model._arr)
+        for r in range(_model._arr.shape[0]):
+            for c in range(_model._arr.shape[1]):
+                out[r, c] = _model.data(_model.index(r, c))
+        return out
+
+    # but the displayed data should be sorted
+    assert_equal(_data_displayed(), [["a", "1"], ["b", "2"], ["c", "3"]])
+    # reverse sort
+    ss._sort_table_by_column()
+    assert_equal(_data_displayed(), [["c", "3"], ["b", "2"], ["a", "1"]])
+    ss._sort_table_by_column()
+    assert_equal(_data_displayed(), [["b", "2"], ["a", "1"], ["c", "3"]])
+
+    # update, expand etc
+    ss._sort_table_by_column()
+    assert_equal(_data_displayed(), [["a", "1"], ["b", "2"], ["c", "3"]])
+    ss.edit_cell(1, 1, "10")
+    assert_equal(_data_displayed(), [["a", "1"], ["b", "10"], ["c", "3"]])
+    ss.edit_cell(1, 0, "d")
+    # NOTE: the sorting column is edited.
+    assert_equal(_data_displayed(), [["a", "1"], ["c", "3"], ["d", "10"]])
+
+    ss.edit_cell(1, 2, "10")
+    ss.edit_cell(6, 1, "p")
+    ss.undo()
+    ss.undo()
+    ss.redo()
+    ss.redo()
+    ss._insert_column_left()
+    ss._insert_column_right()
+    ss._insert_row_above()
+    ss._insert_row_below()
+    ss._remove_selected_columns()
+    ss._remove_selected_rows()
+    ss._paste_array(np.array([["x", "y"], ["z", "w"]]))
+
+def test_ctrl_move(himena_ui: MainWindow, qtbot: QtBot):
+    with _get_tester(himena_ui) as tester:
+        qtbot.addWidget(tester.widget)
+        ___ = ""
+        tester.update_model(
+            [["a", "b", ___, "b", "b"],
+             ["c", ___, "e", ___, "f"],
+             [___, "f", ___, ___, ___],
+             ["g", "h", "i", ___, "j"],
+             ["k", ___, ___, "l", "m"]],
+        )
+        tester.widget.selection_model.current_index = (0, 0)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Right, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (0, 1)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Right, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (0, 4)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Left, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (0, 3)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Left, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (0, 0)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Down, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (1, 0)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Down, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (4, 0)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Up, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (3, 0)
+        qtbot.keyClick(tester.widget, Qt.Key.Key_Up, modifier=_Ctrl)
+        assert tester.widget.selection_model.current_index == (0, 0)

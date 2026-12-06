@@ -12,7 +12,6 @@ from app_model.types import (
 )
 from himena._descriptors import SaveToPath, NoNeedToSave
 from himena.consts import MenuId, StandardType, IS_WINDOWS, IS_MACOS, IS_LINUX
-from himena.utils.html import html_to_plain_text
 from himena.widgets import MainWindow, SubWindow
 from himena.types import (
     ClipboardDataModel,
@@ -46,9 +45,16 @@ _CtrlShift = KeyMod.CtrlCmd | KeyMod.Shift
 def show_whats_this(ui: MainWindow) -> None:
     """Show the docstring of the current widget."""
     if window := ui.current_window:
-        if doc := getattr(window.widget, "__doc__", ""):
-            doc_formatted = _utils.doc_to_whats_this(doc)
-            ui._backend_main_window._add_whats_this(doc_formatted, style="markdown")
+        doc = getattr(window.widget, "__doc__", None)
+        if not isinstance(doc, str):
+            doc = "No documentation available."
+        doc_formatted = _utils.doc_to_whats_this(doc)
+        disp_name = _utils.get_display_name(type(window.widget), class_id=False)
+        ui._backend_main_window._add_whats_this(
+            doc_formatted,
+            style="markdown",
+            title=disp_name,
+        )
 
 
 @ACTIONS.append_from_fn(
@@ -129,6 +135,8 @@ def close_current_window(ui: MainWindow) -> None:
         raise Cancelled
     _LOGGER.info(f"Closing window {i_window} in tab {i_tab}")
     tab[i_window]._close_me(ui, ui._instructions.confirm)
+    if tab.is_single_window:
+        del ui.tabs[i_tab]
 
 
 @ACTIONS.append_from_fn(
@@ -149,6 +157,8 @@ def duplicate_window(win: SubWindow) -> WidgetDataModel:
     }
     if model.title is not None:
         model = model.with_title_numbering()
+    if win.tab_area.is_single_window:
+        model = model.use_tab()
     return model.model_copy(update=update)
 
 
@@ -168,7 +178,20 @@ def rename_window(ui: MainWindow) -> None:
         return None
     if (i_win := ui._backend_main_window._current_sub_window_index(i_tab)) is not None:
         ui._backend_main_window._rename_window_at(i_tab, i_win)
-    return None
+
+
+@ACTIONS.append_from_fn(
+    id="popup-window",
+    title="Popup This Window",
+    menus=[{"id": MenuId.WINDOW, "group": EDIT_GROUP}],
+    enablement=_ctx.num_sub_windows > 0,
+    keybindings=[{"primary": KeyChord(_CtrlK, KeyMod.CtrlCmd | KeyCode.KeyP)}],
+)
+def popup_window(ui: MainWindow) -> None:
+    """Popup the current window as a separate window."""
+    if win := ui.current_window:
+        if win.supports_to_model:
+            win.popup_me()
 
 
 @ACTIONS.append_from_fn(
@@ -184,36 +207,9 @@ def copy_path_to_clipboard(ui: MainWindow) -> ClipboardDataModel:
         if isinstance(sv := window.save_behavior, SaveToPath):
             return ClipboardDataModel(text=str(sv.path))
         else:
-            warnings.warn(
-                "Window does not have the source path.", UserWarning, stacklevel=2
-            )
+            raise ValueError("Window does not have the source path.")
     else:
-        warnings.warn("No window is focused.", UserWarning, stacklevel=2)
-    raise Cancelled
-
-
-@ACTIONS.append_from_fn(
-    id="copy-data-to-clipboard",
-    title="Copy Data To Clipboard",
-    menus=[
-        {"id": MenuId.WINDOW, "group": EDIT_GROUP},
-    ],
-    enablement=(_ctx.num_sub_windows > 0) & _ctx.is_active_window_supports_to_model,
-    keybindings=[{"primary": KeyChord(_CtrlK, KeyMod.CtrlCmd | KeyCode.KeyC)}],
-)
-def copy_data_to_clipboard(model: WidgetDataModel) -> ClipboardDataModel:
-    """Copy the data of the current window to the clipboard."""
-
-    if model.is_subtype_of(StandardType.TEXT):
-        if model.is_subtype_of(StandardType.HTML):
-            return ClipboardDataModel(
-                text=html_to_plain_text(model.value), html=model.value
-            )
-        else:
-            return ClipboardDataModel(text=model.value)
-    elif model.is_subtype_of(StandardType.IMAGE):
-        return ClipboardDataModel(image=model.value)
-    raise ValueError(f"Cannot convert {model.type} to a clipboard data.")
+        RuntimeError("No window is focused.")
 
 
 @ACTIONS.append_from_fn(
@@ -221,7 +217,7 @@ def copy_data_to_clipboard(model: WidgetDataModel) -> ClipboardDataModel:
     title="Minimize Window",
     menus=[{"id": MenuId.WINDOW_RESIZE, "group": STATE_GROUP}],
     keybindings=[{"primary": KeyChord(_CtrlK, KeyMod.CtrlCmd | KeyCode.DownArrow)}],
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
 )
 def minimize_current_window(win: SubWindow) -> None:
     """Minimize the window"""
@@ -232,7 +228,7 @@ def minimize_current_window(win: SubWindow) -> None:
     id="maximize-window",
     title="Maximize Window",
     menus=[{"id": MenuId.WINDOW_RESIZE, "group": STATE_GROUP}],
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     keybindings=[{"primary": KeyChord(_CtrlK, KeyMod.CtrlCmd | KeyCode.UpArrow)}],
 )
 def maximize_current_window(win: SubWindow) -> None:
@@ -244,7 +240,7 @@ def maximize_current_window(win: SubWindow) -> None:
     title="Toggle Full Screen",
     menus=[{"id": MenuId.WINDOW_RESIZE, "group": STATE_GROUP}],
     keybindings=[{"primary": KeyCode.F11}],
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
 )
 def toggle_full_screen(win: SubWindow) -> None:
     if win.state is WindowState.FULL:
@@ -311,31 +307,33 @@ def anchor_at_bottom_right(win: SubWindow) -> None:
 @ACTIONS.append_from_fn(
     id="window-expand",
     title="Expand (+20%)",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     menus=[{"id": MenuId.WINDOW_RESIZE, "group": ZOOM_GROUP}],
     keybindings=[StandardKeyBinding.ZoomIn],
 )
 def window_expand(win: SubWindow) -> None:
     """Expand (increase the size of) the current window."""
-    win._set_rect(win.rect.resize_relative(1.2, 1.2))
+    if win.state is WindowState.NORMAL:
+        win._set_rect(win.rect.resize_relative(1.2, 1.2))
 
 
 @ACTIONS.append_from_fn(
     id="window-shrink",
     title="Shrink (-20%)",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     menus=[{"id": MenuId.WINDOW_RESIZE, "group": ZOOM_GROUP}],
     keybindings=[StandardKeyBinding.ZoomOut],
 )
 def window_shrink(win: SubWindow) -> None:
     """Shrink (reduce the size of) the current window."""
-    win._set_rect(win.rect.resize_relative(1 / 1.2, 1 / 1.2))
+    if win.state is WindowState.NORMAL:
+        win._set_rect(win.rect.resize_relative(1 / 1.2, 1 / 1.2))
 
 
 @ACTIONS.append_from_fn(
     id="full-screen-in-new-tab",
     title="Full Screen In New Tab",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     menus=[{"id": MenuId.WINDOW, "group": EDIT_GROUP}],
 )
 def full_screen_in_new_tab(ui: MainWindow) -> None:
@@ -458,9 +456,12 @@ ACTIONS.append(
         id="window-toggle-editable",
         title="Window Editable",
         callback=toggle_editable,
-        enablement=_ctx.is_subwindow_focused,
+        enablement=_ctx.is_supports_editability,
         menus=[{"id": MenuId.WINDOW, "group": PROPERTY_GROUP}],
         toggled=ToggleRule(condition=_ctx.is_active_window_editable),
+        tooltip=(
+            "Toggle whether the window is editable (e.g. edit texts, edit cells etc.)"
+        ),
     )
 )
 
@@ -469,9 +470,13 @@ ACTIONS.append(
         id="window-toggle-track-modifications",
         title="Track User Modifications",
         callback=toggle_editable,
-        enablement=_ctx.is_subwindow_focused,
+        enablement=_ctx.is_supports_track_modification,
         menus=[{"id": MenuId.WINDOW, "group": PROPERTY_GROUP}],
         toggled=ToggleRule(condition=_ctx.is_active_window_track_modification),
+        tooltip=(
+            "Toggle whether this widget tracks user modifications. This needs to be "
+            "enabled to make the full workflow reproducible."
+        ),
     )
 )
 
@@ -480,20 +485,20 @@ SUBMENUS.append_from(
     id=MenuId.WINDOW,
     submenu=MenuId.WINDOW_RESIZE,
     title="Resize",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     group=MOVE_GROUP,
 )
 SUBMENUS.append_from(
     id=MenuId.WINDOW,
     submenu=MenuId.WINDOW_ALIGN,
     title="Align",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     group=MOVE_GROUP,
 )
 SUBMENUS.append_from(
     id=MenuId.WINDOW,
     submenu=MenuId.WINDOW_ANCHOR,
     title="Anchor",
-    enablement=_ctx.num_sub_windows > 0,
+    enablement=(_ctx.num_sub_windows > 0) & (~_ctx.is_single_window_mode),
     group=MOVE_GROUP,
 )

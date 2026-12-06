@@ -5,6 +5,8 @@ from himena.consts import StandardType
 
 
 class ObjectTypeMap:
+    """Type map object to determine the widget data model type for a given value."""
+
     def __init__(self):
         self._functions = []
 
@@ -55,7 +57,16 @@ def register_defaults(map: ObjectTypeMap):
 
     @map.register
     def as_dataframe(value) -> str | None:
-        if hasattr(value, "__dataframe__"):
+        from himena.data_wrappers import _dataframe as _df
+
+        # NOTE: polars>=2 does not implement `__dataframe__`
+        if (
+            hasattr(value, "__dataframe__")
+            or _df.is_polars_dataframe(value)
+            or _df.is_pandas_dataframe(value)
+            or _df.is_pyarrow_table(value)
+            or _df.is_narwhals_dataframe(value)
+        ):
             return StandardType.DATAFRAME
         return None
 
@@ -63,4 +74,14 @@ def register_defaults(map: ObjectTypeMap):
     def as_workflow(value) -> str | None:
         if isinstance(value, Workflow):
             return StandardType.WORKFLOW
+        return None
+
+    @map.register
+    def standard_figure(value) -> str | None:
+        from himena.standards.plotting import layout
+
+        if isinstance(value, layout.BaseLayoutModel):
+            return StandardType.PLOT
+        elif isinstance(value, layout.StackedAxesBase):
+            return StandardType.PLOT_STACK
         return None

@@ -7,7 +7,7 @@ from magicgui.application import use_app
 from magicgui.backends._qtpy.widgets import QBaseValueWidget
 from cmap import Color, Colormap
 from superqt import QColormapComboBox
-from himena.utils.misc import lru_cache
+from himena.magicgui._utils import get_colormaps
 from himena.qt._qcoloredit import QColorEdit
 
 
@@ -41,12 +41,6 @@ class ColorEdit(ValueWidget[Color]):
             widget_type=_QColorEdit,
             **kwargs,
         )
-
-
-@lru_cache
-def get_colormaps(category: str = "qualitative") -> list[str]:
-    cat = Colormap.catalog()
-    return sorted(cat.unique_keys(categories=[category]))
 
 
 class _ColormapEdit(QBaseValueWidget):

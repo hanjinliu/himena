@@ -7,7 +7,7 @@ name = "himena"
 dynamic = ["version"]
 description = "An infinitely extensible and reusable application framework."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { file = "LICENSE" }
 keywords = []
 authors = [
@@ -16,17 +16,18 @@ authors = [
 classifiers = [
   "Development Status :: 4 - Beta",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dependencies = [
   "numpy>=2.0.0",
   "app-model>=0.4.0",
-  "pydantic>=2.10",
+  "pydantic>=2.10,!=2.13.0",
   "qtpy>=2.3.1",
   "superqt[iconify]>=0.7.3",
   "magicgui>=0.10.0",
@@ -49,8 +50,9 @@ Source = "https://github.com/hanjinliu/himena"
 himena = "himena.__main__:main"
 
 [project.optional-dependencies]
-pyqt5 = ["pyqt5>=5.12.0"]
 pyqt6 = ["pyqt6"]
+pyside6 = ["pyside6"]
+web = ["nicegui[native]>=4.1"]
 recommended = [
   "pyqt6",
   "himena[all]",
@@ -71,14 +73,20 @@ testing = [
   "pandas",
   "polars",
   "pyarrow",
+  "narwhals",
+  "dask",
   "xarray",
-  "himena[all]"
+  "zarr",
+  "click!=8.3.0",
+  "himena[all]",
+  "himena[pyqt6]",
+  "himena[web]",
 ]
 
 docs = [
   "mkdocs",
   "mkdocs-autorefs",
-  "mkdocs-material",
+  "mkdocs-material==9.7.7",
   "mkdocs-material-extensions",
   "mkdocstrings",
   "mkdocstrings-python",
@@ -184,12 +192,12 @@ features = ["testing"]
 run = "pytest -v --cov --cov-report=xml"
 
 [[tool.hatch.envs.test.matrix]]
-backend = ["pyqt5", "pyqt6"]
+backend = ["pyqt6", "pyside6"]
 
 [tool.hatch.envs.test.overrides]
 matrix.backend.features = [
-  { value = "pyqt5", if = ["pyqt5"] },
   { value = "pyqt6", if = ["pyqt6"] },
+  { value = "pyside6", if = ["pyside6"] },
 ]
 
 [project.entry-points.pytest11]
@@ -213,21 +221,23 @@ exclude = ["**/tests/*.py"]
 "Tool: Text" = "himena_builtins.tools.text"
 "Tool: Others" = "himena_builtins.tools.others"
 
-"Widget: Basic Widgets" = "himena_builtins.qt.basic"
-"Widget: Text Editor" = "himena_builtins.qt.text"
-"Widget: Spreadsheet" = "himena_builtins.qt.table"
-"Widget: DataFrame View" = "himena_builtins.qt.dataframe"
-"Widget: Array View" = "himena_builtins.qt.array"
-"Widget: Image View" = "himena_builtins.qt.image"
-"Widget: Widget stacks (Excel and others)" = "himena_builtins.qt.stack"
-"Widget: ROIs" = "himena_builtins.qt.rois"
-"Widget: Jupyter Notebook" = "himena_builtins.qt.ipynb"
-"Widget: Matplotlib canvas" = "himena_builtins.qt.plot"
+"Widget: Basic Widgets" = "himena_builtins.widget_impl.basic"
+"Widget: Text Editor" = "himena_builtins.widget_impl.text"
+"Widget: Spreadsheet" = "himena_builtins.widget_impl.table"
+"Widget: DataFrame View" = "himena_builtins.widget_impl.dataframe"
+"Widget: Array View" = "himena_builtins.widget_impl.array"
+"Widget: Image View" = "himena_builtins.widget_impl.image"
+"Widget: Widget Stacks (Excel and others)" = "himena_builtins.widget_impl.stack"
+"Widget: ROIs" = "himena_builtins.widget_impl.rois"
+"Widget: Jupyter Notebook" = "himena_builtins.widget_impl.ipynb"
+"Widget: Matplotlib canvas" = "himena_builtins.widget_impl.plot"
 
-"Dock Widget: QtConsole" = "himena_builtins.qt.console"
-"Dock Widget: Output Widget" = "himena_builtins.qt.output"
-"Dock Widget: File Explorers" = "himena_builtins.qt.explorer"
-"Dock Widget: Command History" = "himena_builtins.qt.history"
+"Dock Widget: QtConsole" = "himena_builtins.widget_impl.console"
+"Dock Widget: Output Widget" = "himena_builtins.widget_impl.output"
+"Dock Widget: File Explorers" = "himena_builtins.widget_impl.explorer"
+"Dock Widget: Command History" = "himena_builtins.widget_impl.history"
+"Dock Widget: Favorite Commands" = "himena_builtins.widget_impl.favorites"
+"Dock Widget: Full Workflow" = "himena_builtins.widget_impl.full_workflow"
 "Dock Widget: Hot Reload" = "himena_builtins.qt.reload"
 
 "Debug" = "himena_builtins.debug"

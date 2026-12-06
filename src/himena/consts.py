@@ -1,24 +1,24 @@
 import sys
+import platform
 import string
 from types import SimpleNamespace, MappingProxyType
 from himena.utils.enum import StrEnum
-
 
 BasicTextFileTypes = frozenset(
     [".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".toml", ".log", ".py", ".pyi",
      ".pyx", ".c", ".cpp", ".h", ".hpp", ".java", ".js", ".ts", ".html", ".htm", ".css",
      ".scss", ".sass", ".php", ".rb", ".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat",
      ".cmd", ".m", ".vbs", ".vba", ".r", ".rs", ".go", ".svg", ".tex", ".rst", ".ipynb",
-     ".lock", ".cs", ".qss", ".bib", ".ris", ".cfg", ".ini"]
+     ".lock", ".cs", ".qss", ".bib", ".ris", ".cfg", ".ini", ".nu", ".lst", ".com"]
 )  # fmt: skip
 BasicImageFileTypes = frozenset(
     [".png", ".jpg", ".jpeg", "ico", ".icns", ".gif"]
 )  # fmt: skip
 ConventionalTextFileNames = frozenset(
     ["LICENSE", "Makefile", "dockerfile", ".gitignore", ".gitattributes", ".vimrc",
-     ".viminfo", ".pypirc", "MANIFEST.in", ".bashrc", ".bash_profile", ".zshrc",]
+     ".viminfo", ".pypirc", "MANIFEST.in", ".bashrc", ".bash_profile", ".zshrc",
+     "config", "known_hosts"]
 )  # fmt: skip
-
 ExcelFileTypes = frozenset(
     [".xls", ".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm", ".xlam"]
 )  # fmt: skip
@@ -27,6 +27,7 @@ ExcelFileTypes = frozenset(
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
+IS_WSL = IS_LINUX and platform.uname().release.endswith("WSL2")
 
 # Monospace font
 if IS_WINDOWS:
@@ -36,7 +37,28 @@ elif IS_MACOS:
     MonospaceFontFamily = "Menlo"
     DefaultFontFamily = "Helvetica"
 else:
-    MonospaceFontFamily = "Monospace"
+
+    def _get_font_family_tk():
+        try:
+            import tkinter
+            import tkinter.font
+
+            root = tkinter.Tk()  # noqa: F841
+            return tkinter.font.families()
+        except Exception:
+            return ()
+
+    def _get_font_family():
+        families = _get_font_family_tk()
+
+        candidates = ["Noto Sans Mono", "DejaVu Sans Mono", "Ubuntu Mono"]
+        for fam in candidates:
+            if fam in families:
+                return fam
+        return "monospace"
+
+    MonospaceFontFamily = _get_font_family()
+    del _get_font_family
     DefaultFontFamily = "Sans Serif"
 
 # Allowed for profile names
@@ -65,6 +87,7 @@ class StandardType(SimpleNamespace):
     IMAGES = "dict.array.image"
 
     # text subtypes
+    PYTHON = "text.python"  # Python code
     HTML = "text.html"  # HTML text
     SVG = "text.svg"  # SVG text
     MARKDOWN = "text.markdown"  # markdown text
@@ -89,6 +112,7 @@ class StandardType(SimpleNamespace):
     PLOT = "plot"  # objects that satisfy the plotting standard
     PLOT_STACK = "plot-stack"  # stack of plot objects
     MPL_FIGURE = "matplotlib-figure"  # matplotlib figure object
+    PDF = "pdf"  # PDF document
 
     ### 3D ###
     MESH = "mesh"  # vertices, faces and values for 3D mesh
@@ -104,6 +128,7 @@ class StandardType(SimpleNamespace):
     ROIS = "rois"  # regions of interest
     FUNCTION = "function"  # callable object
     DISTRIBUTION = "distribution"  # probablistic distribution object
+    EMAIL = "email"  # email message object
 
     # fallback when no reader is found for the file (which means that the file could be
     # opened as a text file)

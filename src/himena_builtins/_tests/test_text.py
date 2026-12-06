@@ -1,10 +1,11 @@
 from pathlib import Path
-from qtpy import QtGui
+from qtpy import QtGui, QtWidgets as QtW
 from qtpy.QtCore import Qt
 from himena import MainWindow, StandardType
 from himena.standards.model_meta import TextMeta
 from himena.types import WidgetDataModel
-from himena_builtins.qt.text import QTextEdit, QRichTextEdit, QSvgPreview, QMarkdownPreview
+from himena_builtins.qt.text import QTextEdit, QRichTextEdit, QSvgView, QMarkdownEdit
+from himena_builtins.qt.widgets.text import get_languages, get_encodings
 from pytestqt.qtbot import QtBot
 from himena.testing import WidgetTester
 
@@ -17,8 +18,8 @@ def test_text_edit(qtbot: QtBot):
         tester.update_model(model)
         qtbot.addWidget(tester.widget)
         main = tester.widget._main_text_edit
-        tester.widget._control._wordwrap.setChecked(True)
-        tester.widget._control._wordwrap.setChecked(False)
+        tester.widget._control._wordwrap_btn.setChecked(True)
+        tester.widget._control._wordwrap_btn.setChecked(False)
 
         assert tester.to_model().value == "a\nb"
         assert main.toPlainText() == "a\nb"
@@ -64,6 +65,21 @@ def test_text_edit(qtbot: QtBot):
         tester.widget.resize(120, 120)
 
 
+def test_text_changing_language(qtbot: QtBot):
+    model = WidgetDataModel(value="def f(x):\n\tprint(x)", type="text")
+    text_edit = QTextEdit()
+    text_edit.update_model(model)
+    qtbot.addWidget(text_edit)
+    text_edit._control._language_btn.setCurrentText("Python")
+    QtW.QApplication.processEvents()
+    text_edit._control._language_btn.setCurrentText("C++")
+    QtW.QApplication.processEvents()
+
+    text_edit._on_tab_size_changed(2)
+    text_edit._control._wordwrap_changed("No Wrap")
+    text_edit._control._wordwrap_changed("Word Wrap")
+    text_edit._control._wordwrap_changed("Wrap Anywhere")
+
 def test_find_text(qtbot: QtBot):
     model = WidgetDataModel(value="a\nb\nc\nbc", type="text")
     text_edit = QTextEdit()
@@ -78,19 +94,31 @@ def test_find_text(qtbot: QtBot):
     finder._btn_next.click()
     finder._btn_prev.click()
 
-def test_svg_preview(sample_dir: Path, qtbot: QtBot):
-    with WidgetTester(QSvgPreview()) as tester:
+def test_svg_view(sample_dir: Path, qtbot: QtBot):
+    with WidgetTester(QSvgView()) as tester:
         qtbot.addWidget(tester.widget)
         svg_path = sample_dir / "svg.svg"
-        tester.update_model(value=svg_path.read_text(), type=StandardType.SVG)
+        tester.update_model(
+            value=svg_path.read_text(),
+            type=StandardType.SVG,
+            metadata=TextMeta(selection=(2, 5))
+        )
         tester.to_model()
+        tester.widget._svg_canvas.repaint()
+        tester.widget.size_hint()
+        ctrl = tester.widget._control
+        for val in ctrl._view_mode_tbtn.choices:
+            ctrl._view_mode_tbtn.value = val
 
-def test_markdow_preview(sample_dir: Path, qtbot: QtBot):
-    with WidgetTester(QMarkdownPreview()) as tester:
+def test_markdow_view(sample_dir: Path, qtbot: QtBot):
+    with WidgetTester(QMarkdownEdit()) as tester:
         qtbot.addWidget(tester.widget)
         md_path = sample_dir / "markdown.md"
         tester.update_model(value=md_path.read_text(), type=StandardType.MARKDOWN)
         tester.to_model()
+        ctrl = tester.widget._control
+        for val in ctrl._view_mode_tbtn.choices:
+            ctrl._view_mode_tbtn.value = val
 
 def test_rich_text(sample_dir: Path, qtbot: QtBot):
     with WidgetTester(QRichTextEdit()) as tester:
@@ -129,3 +157,7 @@ def test_open_as_text_anyway(sample_dir: Path, himena_ui: MainWindow):
     assert himena_ui.current_model.type == StandardType.TEXT
     assert himena_ui.current_model.value == sample_dir.joinpath("random_ext.aaa").read_text()
     assert himena_ui.current_model.extension_default == ".aaa"
+
+def test_get_choices():
+    assert "Python" in get_languages()
+    assert "utf-8" in get_encodings()

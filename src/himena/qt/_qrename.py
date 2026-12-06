@@ -10,18 +10,21 @@ class QRenameLineEdit(QtW.QLineEdit):
         super().__init__(parent)
         self.setHidden(True)
 
-        @self.editingFinished.connect
-        def _():
-            if not self.isVisible():
-                return
-            self.setHidden(True)
-            text = self.text()
-            if text:
-                self.rename_requested.emit(text)
+    def _editing_finished(self):
+        if self.isHidden():
+            return
+        self.setHidden(True)
+        text = self.text()
+        if text:
+            self.rename_requested.emit(text)
 
     def keyPressEvent(self, a0: QtGui.QKeyEvent) -> None:
         if a0.key() == QtCore.Qt.Key.Key_Escape:
             self.setHidden(True)
+        elif (
+            a0.key() == QtCore.Qt.Key.Key_Return or a0.key() == QtCore.Qt.Key.Key_Enter
+        ):
+            self._editing_finished()
         return super().keyPressEvent(a0)
 
     def focusOutEvent(self, a0: QtGui.QFocusEvent) -> None:
@@ -31,6 +34,8 @@ class QRenameLineEdit(QtW.QLineEdit):
 
 class QTabRenameLineEdit(QRenameLineEdit):
     """LineEdit for renaming tab in QTabWidget."""
+
+    renamed = QtCore.Signal(int, str)
 
     def __init__(self, parent: QtW.QTabWidget, allow_duplicate: bool = True):
         super().__init__(parent)
@@ -42,12 +47,13 @@ class QTabRenameLineEdit(QRenameLineEdit):
             if self._current_edit_index is None:
                 return
             if not self._allow_duplicate:
-                for i in range(self.parent().count()):
+                for i in range(parent.count()):
                     if i == self._current_edit_index:
                         continue
-                    if self.parent().tabText(i) == new_name:
+                    if parent.tabText(i) == new_name:
                         raise ValueError(f"Duplicate tab name: {new_name!r}")
             parent.setTabText(self._current_edit_index, new_name)
+            self.renamed.emit(self._current_edit_index, new_name)
 
         parent.currentChanged.connect(self._hide_me)
         parent.tabBarDoubleClicked.connect(self.start_edit)
@@ -64,11 +70,7 @@ class QTabRenameLineEdit(QRenameLineEdit):
         self._current_edit_index = self.parent().currentIndex()
         return super().showEvent(a0)
 
-    def _move_line_edit(
-        self,
-        rect: QtCore.QRect,
-        text: str,
-    ) -> QtW.QLineEdit:
+    def _move_line_edit(self, rect: QtCore.QRect, text: str) -> None:
         geometry = self.geometry()
         geometry.setWidth(rect.width())
         geometry.setHeight(rect.height())
@@ -88,7 +90,6 @@ class QTabRenameLineEdit(QRenameLineEdit):
         rect = self._tab_rect(index)
         self._current_edit_index = index
         self._move_line_edit(rect, self.parent().tabText(index))
-        return None
 
     def _tab_rect(self, index: int) -> QtCore.QRect:
         """Get QRect of the tab at index."""

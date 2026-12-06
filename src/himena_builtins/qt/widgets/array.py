@@ -25,6 +25,7 @@ from himena_builtins.qt.widgets._table_components import (
 )
 
 if TYPE_CHECKING:
+    from himena.widgets import MainWindow
     from himena_builtins.qt.widgets._table_components import SelectionModel
 
 
@@ -84,7 +85,7 @@ class QArrayModel(QtCore.QAbstractTableModel):
         role: Qt.ItemDataRole = Qt.ItemDataRole.DisplayRole,
     ):
         if not index.isValid():
-            return QtCore.QVariant()
+            return None
         elif role == Qt.ItemDataRole.TextAlignmentRole:
             r, c = index.row(), index.column()
             if r < self.rowCount() and c < self.columnCount():
@@ -105,7 +106,7 @@ class QArrayModel(QtCore.QAbstractTableModel):
                 else:
                     text = str(value)
                 return text
-        return QtCore.QVariant()
+        return None
 
     def setData(self, index: QtCore.QModelIndex, value: Any, role: int = ...) -> bool:
         if role == Qt.ItemDataRole.EditRole:
@@ -141,8 +142,8 @@ class QArrayModel(QtCore.QAbstractTableModel):
 
 
 class QArraySliceView(QTableBase):
-    def __init__(self, parent):
-        super().__init__(parent)
+    def __init__(self, ui, parent: QArrayView):
+        super().__init__(ui, parent)
         self.horizontalHeader().setFixedHeight(18)
         self.verticalHeader().setDefaultSectionSize(20)
         self.horizontalHeader().setDefaultSectionSize(55)
@@ -290,9 +291,9 @@ class QArrayView(QtW.QWidget):
     __himena_widget_id__ = "builtins:QArrayView"
     __himena_display_name__ = "Bulit-in Array Viewer"
 
-    def __init__(self):
+    def __init__(self, ui: MainWindow):
         super().__init__()
-        self._table = QArraySliceView(self)
+        self._table = QArraySliceView(ui, parent=self)
         layout = QtW.QVBoxLayout(self)
 
         self._spinbox_group = QtW.QWidget()
@@ -387,9 +388,7 @@ class QArrayView(QtW.QWidget):
             sl = self._get_slice()
             self._table.setModel(QArrayModel(arr.get_slice(sl), self))
 
-        if self._control is None:
-            self._control = QArrayViewControl()
-        self._control.update_for_array(self)
+        self.control_widget().update_for_array(self)
         if was_none:
             self._table.update_width_by_dtype()
         if isinstance(meta := model.metadata, ArrayMeta):
@@ -455,7 +454,9 @@ class QArrayView(QtW.QWidget):
         self._table.setEditTriggers(trig)
 
     @validate_protocol
-    def control_widget(self):
+    def control_widget(self) -> QArrayViewControl:
+        if self._control is None:
+            self._control = QArrayViewControl()
         return self._control
 
     def array_update(

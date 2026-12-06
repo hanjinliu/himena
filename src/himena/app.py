@@ -4,6 +4,7 @@ from contextlib import suppress
 import sys
 import socket
 from abc import ABC, abstractmethod
+import time
 from typing import TYPE_CHECKING, Generic, TypeVar
 from psygnal import Signal
 from himena.exceptions import ExceptionHandler
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from IPython import InteractiveShell
     from qtpy.QtWidgets import QApplication
     from warnings import WarningMessage
+    from himena.qt.main_window import MainWindowQt
 
 _A = TypeVar("_A")  # the backend application type
 
@@ -56,7 +58,6 @@ class EventLoopHandler(ABC, Generic[_A]):
 
     def process_events(self):
         """Process the GUI events."""
-        pass
 
 
 def gui_is_active(event_loop: str) -> bool:
@@ -80,10 +81,8 @@ class QtEventLoopHandler(EventLoopHandler["QApplication"]):
     def create_application(self) -> QApplication:
         from qtpy.QtCore import Qt
         from qtpy.QtWidgets import QApplication
-        from qtpy import QT6
 
-        if not QT6:
-            QApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling)
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
         return QApplication([])
 
     def run_app(self):
@@ -103,14 +102,17 @@ class QtEventLoopHandler(EventLoopHandler["QApplication"]):
 
     def _run_app_routine(self):
         qapp = self.get_app()
-        try:
-            try:
-                self._setup_socket(qapp)
-            except PermissionError as e:
-                print(e)
+        if self._port < 0:
             qapp.exec()
-        finally:
-            self.close_socket()
+        else:
+            try:
+                try:
+                    self._setup_socket(qapp)
+                except PermissionError as e:
+                    print(e)
+                qapp.exec()
+            finally:
+                self.close_socket()
 
     def _setup_socket(self, app):
         """Set up a socket for inter-process communication."""
@@ -132,25 +134,26 @@ class QtEventLoopHandler(EventLoopHandler["QApplication"]):
 
         client_socket, _ = self._server_socket.accept()
         with client_socket:
-            chunks = []
-            while True:
-                chunk = client_socket.recv(1024)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-            incoming = b"".join(chunks)
+            incoming = _retry_recv(client_socket)
         try:
             data = InterProcessData.from_bytes(incoming)
         except Exception as e:
             print("Failed to parse socket data: %s", e)
             return None
         try:
-            ins = current_instance(data.profile_name)
+            ins: MainWindowQt = current_instance(data.profile_name)
         except KeyError:
             ins = new_window(data.profile_name)
-        ins.show()
-        for file in data.files:
-            ins.read_file(file)
+
+        if data.files:
+            ins.show()
+            for file in data.files:
+                ins.read_file(file)
+        else:
+            if data.request_close:
+                ins.close()
+            else:
+                ins.show()
 
     def instance(self) -> QApplication | None:
         """Get QApplication instance or None if it does not exist."""
@@ -191,6 +194,14 @@ def get_event_loop_handler(
 ) -> EventLoopHandler:
     if backend == "qt":
         return QtEventLoopHandler.create(app_name, host, port)
+    elif backend == "web":
+        from himena.web._server import WebEventLoopHandler
+
+        return WebEventLoopHandler.create(app_name, host, port)
+    elif backend == "web.native":
+        from himena.web._server import WebNativeEventLoopHandler
+
+        return WebNativeEventLoopHandler.create(app_name, host, port)
     else:
         return EmptyEventLoopHandler.create(app_name, host, port)
 
@@ -203,3 +214,23 @@ def get_ipython_shell() -> InteractiveShell | None:
         return get_ipython()
     else:
         return None
+
+
+def _retry_recv(soc: socket.socket, retries: int = 5) -> bytes:
+    """Retry receiving data from the socket."""
+    chunks = []
+    retry_count = 0
+    time.sleep(0.05)
+    while True:
+        try:
+            chunk = soc.recv(1024)
+        except OSError:
+            retry_count += 1
+            if retry_count >= retries:
+                break
+            continue
+        else:
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return b"".join(chunks)

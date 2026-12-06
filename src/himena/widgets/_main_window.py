@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+import inspect
 from logging import getLogger
 from pathlib import Path
 import threading
@@ -9,6 +12,7 @@ import uuid
 from typing import (
     Any,
     Callable,
+    Iterable,
     Sequence,
     Generic,
     Iterator,
@@ -21,28 +25,35 @@ import warnings
 from app_model.expressions import create_context
 from psygnal import SignalGroup, Signal
 
+from himena import _providers, _descriptors
 from himena._app_model import AppContext, HimenaApplication
 from himena._open_recent import RecentFileManager, RecentSessionManager
 from himena._utils import get_widget_class_id, import_object
-from himena.consts import NO_RECORDING_FIELD
+from himena.consts import NO_RECORDING_FIELD, ParametricWidgetProtocolNames as PWPN
 from himena.plugins import _checker, actions as _actions
 from himena.profile import AppProfile, load_app_profile
 from himena.style import Theme
 from himena.standards import BaseMetadata
 from himena.types import (
+    AnyContext,
     ClipboardDataModel,
+    FutureInfo,
     Size,
+    UseDockWidget,
+    UseTab,
     WidgetDataModel,
     NewWidgetBehavior,
     DockArea,
     DockAreaString,
     BackendInstructions,
     WindowRect,
+    ChooseOneString,
 )
-from himena.utils.misc import is_subtype
+from himena.utils.misc import is_subtype, is_url_string, fetch_text_from_url, norm_paths
 from himena.widgets._backend import BackendMainWindow
+from himena.widgets._keyset import KeySet
 from himena.widgets._hist import HistoryContainer, FileDialogHistoryDict
-from himena.widgets._initialize import remove_instance
+from himena.widgets._initialize import cleanup_instance
 from himena.widgets._typemap import ObjectTypeMap, register_defaults
 from himena.widgets._widget_list import TabList, TabArea, DockWidgetList
 from himena.widgets._wrapper import ParametricWindow, SubWindow, DockWidget
@@ -53,10 +64,14 @@ if TYPE_CHECKING:
     from app_model.types import KeyBindingRule
     from app_model.expressions import BoolOp
     from himena.widgets._widget_list import PathOrPaths
+    from himena.workflow import ModelParameter, WindowParameter
+    from himena.plugins.install import PluginInstallResult
+    from IPython.lib.pretty import RepresentationPrinter
 
 _W = TypeVar("_W")  # backend widget type
 _T = TypeVar("_T")  # internal data type
 _F = TypeVar("_F")  # function type
+_R = TypeVar("_R")  # return type
 _LOGGER = getLogger(__name__)
 
 
@@ -106,8 +121,28 @@ class MainWindow(Generic[_W]):
         self._executor = ThreadPoolExecutor(max_workers=5)
         self._global_lock = threading.Lock()
         self._object_type_map = ObjectTypeMap()
+        self._plugin_install_results: list[PluginInstallResult] = []
         self.theme = theme
         register_defaults(self._object_type_map)
+        self._is_window_activating = False
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(tabs={self.tabs}, dock_widgets={self.dock_widgets})"
+        )
+
+    def _repr_pretty_(self, p: RepresentationPrinter, cycle: bool):
+        if cycle:
+            p.text(f"{type(self).__name__}(...)")
+        else:
+            p.text(f"{type(self).__name__}(\n")
+            p.text("  tabs=")
+            p.pretty(self.tabs)
+            p.text(",\n")
+            p.text("  dock_widgets=")
+            p.pretty(self.dock_widgets)
+            p.text(",\n")
+            p.text(")")
 
     @property
     def events(self) -> MainWindowEvents[_W]:
@@ -122,13 +157,18 @@ class MainWindow(Generic[_W]):
     @property
     def action_hint_registry(self) -> ActionHintRegistry:
         """Action hint registry."""
-        return _actions.AppActionRegistry.instance()._action_hint_reg
+        return self._action_registry_instance()._action_hint_reg
 
     @property
     def socket_info(self) -> SocketInfo:
         """Socket information."""
         eh = self._backend_main_window._event_loop_handler
         return SocketInfo(host=eh._host, port=eh._port)
+
+    @property
+    def keys(self) -> KeySet:
+        """Get the set of currently pressed keys."""
+        return KeySet(self)
 
     @property
     def theme(self) -> Theme:
@@ -184,6 +224,13 @@ class MainWindow(Generic[_W]):
     def tabs(self) -> TabList[_W]:
         """Tab list object."""
         return self._tab_list
+
+    @property
+    def windows(self) -> TabArea[_W]:
+        """Get all sub-windows in the current active tab."""
+        if tab := self.tabs.current():
+            return tab
+        return []
 
     def windows_for_type(self, types: str | list[str]) -> list[SubWindow[_W]]:
         """Get all sub-windows for the given types."""
@@ -258,6 +305,7 @@ class MainWindow(Generic[_W]):
         html: str | None = None,
         image: Any | None = None,
         files: list[str | Path] | None = None,
+        mime: dict[str, bytes] | None = None,
         internal_data: Any | None = None,
     ) -> None:
         """Set clipboard data."""
@@ -266,6 +314,7 @@ class MainWindow(Generic[_W]):
             html=html,
             image=image,
             files=files or [],
+            mime=mime or {},
             internal_data=internal_data,
         )
 
@@ -290,19 +339,6 @@ class MainWindow(Generic[_W]):
                 return None
             if last_id == identifier:
                 return win
-
-    def _current_or_new_tab(self) -> tuple[int, TabArea[_W]]:
-        if self._new_widget_behavior is NewWidgetBehavior.WINDOW:
-            if len(self.tabs) == 0:
-                self.add_tab()
-                idx = 0
-            else:
-                idx = self._backend_main_window._current_tab_index()
-            tabarea = self.tabs[idx]
-        else:
-            tabarea = self.add_tab()
-            idx = len(self.tabs) - 1
-        return idx, tabarea
 
     def add_widget(
         self,
@@ -332,8 +368,7 @@ class MainWindow(Generic[_W]):
         SubWindow
             The sub-window handler.
         """
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.add_widget(widget, title=title)
+        return _tab_to_be_used(self).add_widget(widget, title=title)
 
     def add_dock_widget(
         self,
@@ -421,10 +456,51 @@ class MainWindow(Generic[_W]):
         )
         return self.add_data_model(wd)
 
-    def add_data_model(self, model_data: WidgetDataModel) -> SubWindow[_W]:
+    def add_data_model(self, model: WidgetDataModel) -> SubWindow[_W] | DockWidget[_W]:
         """Add a widget data model as a widget."""
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.add_data_model(model_data)
+        if not isinstance(model, WidgetDataModel):
+            raise TypeError(
+                f"input model must be an instance of WidgetDataModel, got {model!r}"
+            )
+        if len(model.workflow) == 0:
+            # this case may happen if this method was programatically called
+            wf = ProgrammaticMethod(output_model_type=model.type).construct_workflow()
+            model = model.model_copy(update={"workflow": wf})
+        self.set_status_tip(f"Data model {model.title!r} added.", duration=1)
+        widget = self._pick_widget(model)
+        if isinstance(_use_dock := model.output_window_type, UseDockWidget):
+            sub_win = self.add_dock_widget(
+                widget,
+                title=model.title,
+                area=_use_dock.area,
+                allowed_areas=_use_dock.allowed_areas,
+            )
+        elif isinstance(model.output_window_type, UseTab):
+            tab_area = self.tabs.add(model.title)
+            sub_win = tab_area.add_widget(widget, title=model.title)
+            sub_win._update_from_returned_model(model)
+            tab_area._mark_as_single_window_mode()
+            if model.extension_default is not None:
+                sub_win._extension_default_fallback = model.extension_default
+        else:  # pragma: no cover
+            # NOTE: pass the widget already created. Creating another one is a waste,
+            # and some backends (such as the web) keep the unused widget alive.
+            sub_win = _tab_to_be_used(self)._add_data_model(model, widget)
+        return sub_win
+
+    def add_data_model_as_popup(self, model: WidgetDataModel) -> None:
+        """Add a WidgetDataModel as a popup window.
+
+        Popup window is not editable. The popup window will only be used for viewing
+        the content of the model.
+        """
+        model = model.model_copy(update={"editable": False})
+        interf = self._pick_widget(model)
+        self.add_widget_as_popup(interf, title=model.title)
+
+    def add_widget_as_popup(self, widget: _W, title: str = "") -> None:
+        """Add a widget as a popup window."""
+        self._backend_main_window._add_popup(widget, title, None)
 
     def add_function(
         self,
@@ -454,8 +530,7 @@ class MainWindow(Generic[_W]):
         SubWindow
             The sub-window instance that represents the output model.
         """
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.add_function(
+        return _tab_to_be_used(self).add_function(
             func, title=title, preview=preview, result_as=result_as,
             show_parameter_labels=show_parameter_labels, auto_close=auto_close,
             run_async=run_async,
@@ -473,8 +548,7 @@ class MainWindow(Generic[_W]):
         run_async: bool = False,
         result_as: Literal["window", "below", "right"] = "window",
     ) -> ParametricWindow[_W]:
-        _, area = self._current_or_new_tab()
-        return area.add_parametric_widget(
+        return _tab_to_be_used(self).add_parametric_widget(
             widget, callback, title=title, preview=preview, auto_close=auto_close,
             auto_size=auto_size, result_as=result_as, run_async=run_async,
         )  # fmt: skip
@@ -483,20 +557,109 @@ class MainWindow(Generic[_W]):
         self,
         file_path: PathOrPaths,
         plugin: str | None = None,
+        *,
+        append_history: bool = True,
     ) -> SubWindow[_W]:
-        """Read local file(s) and open as a new sub-window."""
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.read_file(file_path, plugin=plugin)
+        """Read local file(s) and open as a new sub-window in this tab.
 
-    def read_files(self, file_paths: PathOrPaths):
-        """Read multiple files one by one and open as new sub-windows in a same tab."""
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.read_files(file_paths)
+        Parameters
+        ----------
+        file_path : str or Path or list of them
+            Path(s) to the file to read. If a list is given, they will be read as a
+            group, not as separate windows.
+        plugin : str, optional
+            If given, reader provider will be searched with the plugin name. This value
+            is usually the full import path to the reader provider function, such as
+            `"himena_builtins.io.default_reader_provider"`.
+        append_history : bool, default True
+            If True, the opened files will be appended to the recent file history.
 
-    def read_files_async(self, file_paths: PathOrPaths, plugin: str | None = None):
-        """Read multiple files asynchronously and open as new sub-windows."""
-        _, tabarea = self._current_or_new_tab()
-        return tabarea.read_files_async(file_paths, plugin=plugin)
+        Returns
+        -------
+        SubWindow
+            The sub-window instance that is constructed based on the return value of
+            the reader.
+        """
+        return self.read_files(
+            [file_path], plugin=plugin, append_history=append_history
+        )[0]
+
+    def read_files(
+        self,
+        file_paths: PathOrPaths,
+        plugin: str | None = None,
+        *,
+        append_history: bool = True,
+    ) -> list[SubWindow[_W]]:
+        """Read multiple files and open as new sub-windows in this tab."""
+        models = self._paths_to_models(
+            file_paths, plugin=plugin, append_history=append_history
+        )
+        out = [self.add_data_model(model) for model in models]
+        if len(out) == 1:
+            self.set_status_tip(f"File opened: {out[0].title}", duration=5)
+        elif len(out) > 1:
+            _titles = ", ".join(w.title for w in out)
+            self.set_status_tip(f"File opened: {_titles}", duration=5)
+        return out
+
+    def read_files_async(
+        self,
+        file_paths: PathOrPaths,
+        plugin: str | None = None,
+        *,
+        tab: TabArea[_W] | None = None,
+        append_history: bool = True,
+    ) -> Future:
+        """Read multiple files asynchronously and return a future."""
+        file_paths = norm_paths(file_paths)
+        future = self._executor.submit(
+            self._paths_to_models,
+            file_paths,
+            plugin=plugin,
+            append_history=append_history,
+        )
+        if len(file_paths) == 1:
+            self.set_status_tip(f"Opening: {file_paths[0].as_posix()}", duration=5)
+        else:
+            self.set_status_tip(f"Opening {len(file_paths)} files", duration=5)
+        if tab is not None:
+            tab_hash = tab._hash_value
+        else:
+            tab_hash = None
+        # set info for injection store
+        FutureInfo(list[WidgetDataModel], tab_hash=tab_hash).set(future)
+        return future
+
+    def run_script(self, file: str | Path) -> Any:
+        """Run the main function of the given script file with this UI instance."""
+        reg = self._action_registry_instance()
+        num_actions_before = len(reg._actions)
+        if is_url_string(file):
+            code = fetch_text_from_url(file)
+            filename = "<remote>"
+        else:
+            filepath = Path(file).resolve()
+            code = filepath.read_text()
+            filename = str(filepath)
+        compiled = compile(code, filename, "exec")
+        glob = {}
+        loc = {}
+        exec(compiled, glob, loc)
+        if callable(main := loc.get("main", None)):
+            main.__globals__.update(loc)
+            out = main(self)
+        else:
+            out = None
+        num_actions_after = len(reg._actions)
+        if num_actions_after != num_actions_before:
+            # need rebuild
+            warnings.warn(
+                "Registering plugins after application launch is not fully supported.",
+                UserWarning,
+                stacklevel=1,
+            )
+        return out
 
     def load_session(self, path: str | Path) -> None:
         """Read a session file and update the main window based on the content."""
@@ -558,12 +721,21 @@ class MainWindow(Generic[_W]):
             Duration (seconds) to show the status tip.
         process_event : bool, default False
             If True, the application will process events after setting the status tip.
+            If the `ui.set_status_tip` call is a slow operation, setting this to True
+            will make the status tip update immediately so the user can see it.
         """
         self._backend_main_window._set_status_tip(text, duration)
         if process_event:
             self._backend_main_window._event_loop_handler.process_events()
 
-    def show_notification(self, text: str, duration: float = 5.0) -> None:
+    def show_notification(
+        self,
+        text: str,
+        duration: float = 5.0,
+        title: str = "Info",
+        *,
+        callbacks: dict[str, Callable[[], None]] | None = None,
+    ) -> None:
         """Show a temporary notification in the main window.
 
         Parameters
@@ -572,8 +744,19 @@ class MainWindow(Generic[_W]):
             Text to show in the notification.
         duration : float, default 5.0
             Duration (seconds) to show the notification.
+        title : str, default "Info"
+            Title of the notification.
+        callbacks : dict of str to callable, optional
+            If given, buttons with the given names will be added to the notification.
         """
-        self._backend_main_window._show_notification(text, duration)
+        callbacks = dict(callbacks or {})
+        for key, callback in callbacks.items():
+            if not callable(callback):
+                raise ValueError(f"Callback for {key!r} is not callable: {callback!r}")
+        self._backend_main_window._show_notification(text, duration, title, callbacks)
+        self._instructions.notification_callback(text, title)
+        if (res := self._instructions.notification_response) is not None:
+            callbacks[res]()
 
     def show_tooltip(
         self,
@@ -670,8 +853,8 @@ class MainWindow(Generic[_W]):
                 keybindings=keybindings,
                 command_id=command_id,
             )
-            _actions.AppActionRegistry.instance().add_action(action)
-            added_menus = _actions.AppActionRegistry.instance().install_to(
+            self._action_registry_instance().add_action(action)
+            added_menus = self._action_registry_instance().install_to(
                 self.model_app, [action]
             )
             self._backend_main_window._rebuild_for_runtime(added_menus)
@@ -685,6 +868,7 @@ class MainWindow(Generic[_W]):
         *,
         model_context: WidgetDataModel | None = None,
         window_context: SubWindow | None = None,
+        user_context: dict[str, Any] | None = None,
         with_params: dict[str, Any] | None = None,
         with_defaults: dict[str, Any] | None = None,
         process_model_output: bool = True,
@@ -728,6 +912,8 @@ class MainWindow(Generic[_W]):
             providers.append((_window_context, SubWindow, 1000))
             if model_context is None and _window_context.supports_to_model:
                 providers.append((_window_context.to_model(), WidgetDataModel, 100))
+        if user_context:
+            providers.append((user_context, AnyContext, 1000))
         # execute the command under the given context
         with (
             self.model_app.injection_store.register(providers=providers),
@@ -756,12 +942,18 @@ class MainWindow(Generic[_W]):
                     force_close=True,
                 )
             elif with_defaults is not None:
+                # (1) with_defaults != {} and `param_widget` found --> OK
+                # (2) with_defaults == {} and `param_widget` found --> OK
+                # (3) with_defaults != {} and `param_widget` not found --> NG
+                # (4) with_defaults == {} and `param_widget` not found --> OK
                 if (tab := self.tabs.current()) is not None and len(tab) > 0:
                     param_widget = tab[-1]
-                else:  # pragma: no cover
+                elif with_defaults:  # pragma: no cover
                     raise ValueError(
                         f"Command {id!r} did not create a parametric window."
                     )
+                else:
+                    param_widget = None  # avoid UnboundLocalError in case of (4)
                 if not isinstance(param_widget, ParametricWindow):
                     if with_defaults:
                         raise ValueError(
@@ -769,53 +961,191 @@ class MainWindow(Generic[_W]):
                         )
                 else:
                     param_widget.update_params(with_defaults)
+        if (
+            isinstance(result, WidgetDataModel)
+            and result.update_inplace
+            and isinstance(window_context, SubWindow)
+        ):
+            # Need to update the current window if this method is called with a wrong
+            # window focus.
+            self.current_window = window_context
         return result
 
     @overload
     def exec_choose_one_dialog(
         self,
-        title: str,
-        message: str,
-        choices: list[tuple[str, _T]],
-        how: Literal["buttons", "radiobuttons"] = "buttons",
+        title: str = "",
+        message: str = "",
+        choices: Iterable[tuple[str, _T]] = ...,
+        how: ChooseOneString = "buttons",
     ) -> _T | None: ...
     @overload
     def exec_choose_one_dialog(
         self,
-        title: str,
-        message: str,
-        choices: list[str],
-        how: Literal["buttons", "radiobuttons"] = "buttons",
+        title: str = "",
+        message: str = "",
+        choices: Iterable[str] = ["OK"],
+        how: ChooseOneString = "buttons",
     ) -> str | None: ...
 
-    def exec_choose_one_dialog(self, title, message, choices, how="buttons"):
+    def exec_choose_one_dialog(
+        self,
+        title="",
+        message="",
+        choices=["OK"],
+        how="buttons",
+    ):
         """Execute a dialog to choose one from the given choices.
 
         Parameters
         ----------
-        title : str
+        title : str, optional
             Window title of the dialog.
-        message : str
-            HTML Message to show in the dialog.
-        choices : list
+        message : str, optional
+            HTML message to show in the dialog.
+        choices : list, optional
             List of choices. Each choice can be a string or a tuple of (text, value).
             This method will return the selected value.
         how : str, default "buttons"
             How to show the choices. "buttons" for horizontal buttons, "radiobuttons"
-            for vertically arranged radio buttons.
+            for vertically arranged radio buttons, and "palette" for a VSCode-like
+            palette dialog.
         """
         if res := self._instructions.choose_one_dialog_response:
             return res()
-        _choices_normed = []
-        for choice in choices:
-            if isinstance(choice, str):
-                _choices_normed.append((choice, choice))
-            else:
-                text, value = choice
-                _choices_normed.append((text, value))
         return self._backend_main_window._request_choice_dialog(
-            title, message, _choices_normed, how=how
+            title, message, _norm_choices(choices), how=how
         )
+
+    @overload
+    def exec_user_string_input_dialog(
+        self,
+        title: str = "",
+        message: str = "",
+        choices: list[tuple[str, _T]] = [("Press 'Enter' to execute", True)],
+        default: str = "",
+    ) -> StringInputDialogResponse[_T]: ...
+    @overload
+    def exec_user_string_input_dialog(
+        self,
+        title: str = "",
+        message: str = "",
+        choices: list[str] = ...,
+        default: str = "",
+    ) -> StringInputDialogResponse[str]: ...
+    def exec_user_string_input_dialog(
+        self,
+        title="",
+        message="",
+        choices=[("Press 'Enter' to execute", True)],
+        default: str = "",
+    ):
+        """Execute a dialog to get user string input.
+
+        Calling this method will block the current thread until the user confirms or
+        cancels the command palette dialog.
+
+        Parameters
+        ----------
+        title : str, optional
+            Window title of the dialog.
+        message : str, optional
+            Message to show in the dialog.
+        choices : list, optional
+            List of choices. Each choice can be a string or a tuple of (text, value).
+            This method will return the entered string if the user confirmed, otherwise
+            None.
+        default : str, optional
+            Default string to show in the input field.
+        """
+
+        if res := self._instructions.user_string_input_response:
+            out = res()
+        else:
+            out = self._backend_main_window._request_user_string_input_dialog(
+                title,
+                message,
+                _norm_choices(choices),
+                default,
+            )
+        return StringInputDialogResponse(*out)
+
+    @overload
+    def exec_user_input_dialog(
+        self,
+        inputs: dict[str, type],
+        /,
+        title: str | None = None,
+        *,
+        show_parameter_labels: bool = True,
+    ) -> dict[str, Any] | None: ...
+    @overload
+    def exec_user_input_dialog(
+        self,
+        function: Callable[..., _R],
+        /,
+        title: str | None = None,
+        *,
+        show_parameter_labels: bool = True,
+    ) -> _R | None: ...
+    def exec_user_input_dialog(
+        self,
+        function_or_types: dict | Callable,
+        /,
+        title: str | None = None,
+        *,
+        message: str | None = None,
+        show_parameter_labels: bool = True,
+    ) -> Any | None:
+        """Execute a parametric dialog to get user input.
+
+        Parameters
+        ----------
+        function_or_types : dict or callable
+            Function signature or function that generates a WidgetDataModel from the
+            input parameters.
+        title : str
+            Window title of the dialog.
+        message : str, optional
+            Message to show in the dialog.
+
+        Returns
+        -------
+        Any or None
+            The output of the function if the user confirmed, otherwise None.
+        """
+        if title is None:
+            title = "User Input"
+        if isinstance(function_or_types, dict):
+            parameters = []
+            for name, typ in function_or_types.items():
+                parameters.append(
+                    inspect.Parameter(
+                        name,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        annotation=typ,
+                    )
+                )
+            sig = inspect.Signature(parameters)
+            function = _default_dialog_func
+            function.__signature__ = sig
+        else:
+            function = function_or_types
+        fn_widget = self._backend_main_window._signature_to_widget(
+            inspect.signature(function),
+            show_parameter_labels=show_parameter_labels,
+            preview=False,
+        )
+        if cb := self._instructions.user_input_response:
+            params = cb()
+        else:
+            res = self._backend_main_window._add_widget_to_dialog(
+                fn_widget, title, message
+            )
+            if not res:
+                return
+            params = getattr(fn_widget, PWPN.GET_PARAMS)()
+        return function(**params)
 
     @overload
     def exec_file_dialog(
@@ -850,7 +1180,26 @@ class MainWindow(Generic[_W]):
         start_path=None,
         group: str | None = None,
     ):
-        """Execute a file dialog to get file path(s)."""
+        """Execute a file dialog to get file path(s).
+
+        Parameters
+        ----------
+        mode : str, default "r"
+            Mode of the file dialog. "r" for open file, "d" for open directory, "w" for
+            save file, and "rm" for open multiple files.
+        extension_default : str, optional
+            Default extension to add when saving a file without extension.
+        allowed_extensions : list of str, optional
+            List of allowed extensions. If given, user will only be able to select files
+            with these extensions.
+        caption : str, optional
+            Caption of the file dialog.
+        start_path : str or Path, optional
+            Initial path of the file dialog. If not given, the last path in the same
+            group will be used.
+        group : str, optional
+            Group name for the file dialog history.
+        """
         if mode not in {"r", "d", "w", "rm"}:
             raise ValueError(f"`mode` must be 'r', 'd', 'w' or 'rm', got {mode!r}.")
         if res := self._instructions.file_dialog_response:
@@ -883,8 +1232,7 @@ class MainWindow(Generic[_W]):
         return result
 
     def show(self, run: bool = False) -> None:
-        """
-        Show the main window.
+        """Show the main window.
 
         Parameters
         ----------
@@ -892,13 +1240,11 @@ class MainWindow(Generic[_W]):
             If True, run the application event loop.
         """
         self._backend_main_window.show(run)
-        return None
 
     def close(self) -> None:
         """Close the main window."""
         self._backend_main_window._exit_main_window(confirm=False)
-        remove_instance(self.model_app.name, self)
-        return None
+        cleanup_instance(self.model_app.name, self)
 
     @property
     def current_window(self) -> SubWindow[_W] | None:
@@ -927,26 +1273,17 @@ class MainWindow(Generic[_W]):
                         _main._set_current_tab_index(i_tab)
                         _main._set_current_sub_window_index(i_tab, i_win)
                         return None
-        return None
 
     @property
     def current_model(self) -> WidgetDataModel | None:
         """Get the current model of the active sub-window."""
         if sub := self.current_window:
             return sub.to_model()
-        return None
 
     def iter_windows(self) -> Iterator[SubWindow[_W]]:
         """Iterate over all the sub-windows in this main window."""
         for tab in self.tabs:
             yield from tab
-
-    def _provide_file_output(self) -> tuple[WidgetDataModel, SubWindow[_W]]:
-        if sub := self.current_window:
-            model = sub.to_model()
-            return model, sub
-        else:
-            raise ValueError("No active window.")
 
     def _tab_activated(self, i: int):
         if i < 0:
@@ -957,7 +1294,6 @@ class MainWindow(Generic[_W]):
             self._main_window_resized(self.area_size)  # update layout and anchor
         if self._history_tab.get_from_last(1) != i:
             self._history_tab.add(i)
-        return None
 
     def move_window(self, sub: SubWindow[_W], target_index: int) -> None:
         """Move the sub-window to the target tab index."""
@@ -973,7 +1309,7 @@ class MainWindow(Generic[_W]):
             return None
         title = self.tabs[i_tab][i_win].title
         old_rect = self.tabs[i_tab][i_win].rect
-        win, widget = self.tabs[i_tab]._pop_no_emit(i_win)
+        win, widget = self.tabs[i_tab]._pop_no_emit(i_win, delete=False)
         if target_index < 0:
             self.add_tab()
         self.tabs[target_index].append(win, title)
@@ -981,24 +1317,76 @@ class MainWindow(Generic[_W]):
         if layout := win._parent_layout_ref():
             layout.remove(win)
         self.tabs.current_index = i_tab
-        return None
 
     def _window_activated(self):
-        back = self._backend_main_window
-        back._update_context()
-        i_tab = back._current_tab_index()
-        if i_tab is None:
-            return back._update_control_widget(None)
-        tab = self.tabs.get(i_tab)
-        if tab is None or len(tab) == 0:
-            return back._update_control_widget(None)
-        i_win = back._current_sub_window_index(i_tab)
-        if i_win is None or len(tab) <= i_win:
-            return back._update_control_widget(None)
-        win = tab[i_win]
-        back._update_control_widget(win.widget)
-        _checker.call_widget_activated_callback(win.widget)
-        self.events.window_activated.emit(win)
+        if self._is_window_activating:
+            return
+        self._is_window_activating = True
+        try:
+            back = self._backend_main_window
+            back._update_context()
+            i_tab = back._current_tab_index()
+            if i_tab is None:
+                return back._update_control_widget(None)
+            tab = self.tabs.get(i_tab)
+            if tab is None or len(tab) == 0:
+                return back._update_control_widget(None)
+            i_win = back._current_sub_window_index(i_tab)
+            if i_win is None or len(tab) <= i_win:
+                return back._update_control_widget(None)
+            win = tab[i_win]
+            back._update_control_widget(win.widget)
+            _checker.call_widget_activated_callback(win.widget)
+
+            self.events.window_activated.emit(win)
+
+            if not (
+                self._instructions.notify_file_changed
+                and isinstance(beh := win._save_behavior, _descriptors.SaveToPath)
+            ):
+                return
+            if getattr(win.widget, "__himena_ignore_file_updates__", False):
+                return
+
+            elif not beh.path.exists():
+                self.show_notification(
+                    text=f"Window {win.title} is showing a file that has been moved or "
+                    f"deleted: {beh.path}.",
+                    title="File Moved",
+                    callbacks={"Close": lambda: win._close_me(self)},
+                )
+            elif win.supports_update_model and beh.path.is_file():
+                # check if the file is up to date
+                try:
+                    time_last_update = datetime.fromtimestamp(beh.path.stat().st_mtime)
+                    read_from = win._determine_read_from()
+                    if read_from is None:
+                        return
+                except Exception:
+                    pass
+                else:
+                    delta = time_last_update - win._datetime_last_read
+                    if delta.total_seconds() > 2e-6:  # more than 2 us
+                        from_path, plugin = read_from
+                        model = self._paths_to_models(
+                            from_path, plugin=plugin, append_history=False
+                        )[0]
+                        self.show_notification(
+                            text=f"Window {win.title} is not showing the latest content of "
+                            f"{beh.path.name}.",
+                            title="Outdated File",
+                            callbacks={
+                                "Reload": lambda: _reload_file(win, model),
+                                "Dismiss": lambda: _set_timestamp(
+                                    win, time_last_update
+                                ),
+                                "Never": lambda: _set_timestamp(
+                                    win, datetime(9999, 12, 31)
+                                ),
+                            },
+                        )
+        finally:
+            self._is_window_activating = False
 
     def _main_window_resized(self, size: Size):
         if tab := self.tabs.current():
@@ -1027,6 +1415,9 @@ class MainWindow(Generic[_W]):
                 yield None
             finally:
                 self._instructions = old_inst
+
+    def _action_registry_instance(self) -> _actions.AppActionRegistry:
+        return _actions.AppActionRegistry.instance()
 
     def _iter_widget_class(self, model: WidgetDataModel) -> Iterator[type[_W]]:
         """Pick the most suitable widget class for the given model."""
@@ -1068,7 +1459,7 @@ class MainWindow(Generic[_W]):
                 except TypeError:
                     widget = factory()
                 widget_id = get_widget_class_id(type(widget))
-                reg = _actions.AppActionRegistry.instance()
+                reg = self._action_registry_instance()
                 if self.model_app.name != "." and (
                     plugin_configs := self.app_profile.plugin_configs.get(widget_id)
                 ):
@@ -1103,11 +1494,49 @@ class MainWindow(Generic[_W]):
                 return None
             self._history_command.add(id)
 
+    def _prepare_quit(self):
+        """Disconnect events to prepare for quitting the application."""
+        self.tabs.changed.disconnect()
+        self.events.window_activated.disconnect()
+        self.events.tab_activated.disconnect()
+        self.events.window_added.disconnect()
 
-def _short_repr(obj: Any) -> str:
+    def _process_update_inplace(
+        self,
+        contexts: list[ModelParameter | WindowParameter],
+        model: WidgetDataModel,
+    ):
+        input_window = self._window_for_workflow_id(contexts[0].value)
+        input_window.update_model(model)
+        input_window._update_model_workflow(model.workflow)
+        self.current_window = input_window
+
+    def _paths_to_models(
+        self,
+        file_paths: PathOrPaths,
+        plugin: str | None = None,
+        append_history: bool = True,
+    ) -> list[WidgetDataModel]:
+        ins = _providers.ReaderStore.instance()
+        file_paths = norm_paths(file_paths)
+        reader_path_sets = [
+            (ins.pick(file_path, plugin=plugin), file_path) for file_path in file_paths
+        ]
+        models = [
+            reader.read_and_update_source(file_path)
+            for reader, file_path in reader_path_sets
+        ]
+        if append_history:
+            self._recent_manager.append_recent_files(
+                [(fp, reader.plugin_str) for reader, fp in reader_path_sets]
+            )
+        return models
+
+
+def _short_repr(obj: Any, *, num_chars_limits: int = 50) -> str:
     obj_repr = repr(obj)
-    if len(obj_repr) > 50:
-        obj_repr = obj_repr[:50] + "..."
+    if len(obj_repr) > num_chars_limits:
+        obj_repr = obj_repr[:num_chars_limits] + "..."
     return obj_repr
 
 
@@ -1122,3 +1551,67 @@ def _format_exceptions(exceptions: list[tuple[Any, Exception]]) -> str:
 def _iter_sorted(matched: list[tuple[tuple[int, int], type]]) -> Iterator[type]:
     _s = sorted(matched, key=lambda x: x[0], reverse=True)
     yield from (cls for _, cls in _s)
+
+
+def _tab_to_be_used(self: MainWindow) -> TabArea[_W]:
+    if self._new_widget_behavior is NewWidgetBehavior.WINDOW:
+        idx = self._backend_main_window._current_tab_index()
+        if idx is None:
+            self.add_tab()
+            idx = len(self.tabs) - 1
+        elif self.tabs[idx].is_single_window:
+            # find the first non-single-window tab
+            for i, tab_candidate in self.tabs.enumerate():
+                if not tab_candidate.is_single_window:
+                    tabarea = tab_candidate
+                    idx = i
+                    break
+            else:
+                tabarea = self.add_tab()
+                idx = len(self.tabs) - 1
+        tabarea = self.tabs[idx]
+    else:
+        tabarea = self.add_tab()
+    return tabarea
+
+
+def _default_dialog_func(**kwargs) -> dict[str, Any]:
+    return kwargs
+
+
+def _norm_choices(choices: Iterable, allow_zero: bool = False) -> list[tuple[str, Any]]:
+    _choices_normed = []
+    choices = list(choices)
+    if len(choices) == 0 and not allow_zero:
+        raise ValueError("At least one choice must be given.")
+    for choice in choices:
+        if isinstance(choice, str):
+            text = value = choice
+        else:
+            text, value = choice
+        _choices_normed.append((text, value))
+    return _choices_normed
+
+
+@dataclass
+class StringInputDialogResponse(Generic[_T]):
+    input: str
+    choice: _T | None
+
+    def __iter__(self):
+        yield self.input
+        yield self.choice
+
+    def get_input(self) -> str | None:
+        """Get the user input if the user confirmed, otherwise None."""
+        if self.choice is not None:
+            return self.input
+
+
+def _reload_file(win: SubWindow, model: WidgetDataModel):
+    win.update_model(model)
+    _set_timestamp(win, datetime.now())
+
+
+def _set_timestamp(win: SubWindow, timestamp: datetime):
+    win._datetime_last_read = timestamp

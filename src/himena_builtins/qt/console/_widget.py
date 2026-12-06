@@ -18,8 +18,9 @@ if TYPE_CHECKING:
     from himena.style import Theme
     from himena.widgets import MainWindow
     from himena_builtins.qt.console import ConsoleConfig
+    from qtconsole.console_widget import ConsoleWidget
 
-    class RichJupyterWidget(RichJupyterWidget, QtW.QWidget):
+    class RichJupyterWidget(RichJupyterWidget, ConsoleWidget, QtW.QWidget):
         """To fix typing problem"""
 
 # Modified from napari_console https://github.com/napari/napari-console
@@ -65,6 +66,7 @@ class QtConsole(RichJupyterWidget):
 
     codeExecuted = Signal()
     _instance = None
+    _magic_installed = False
 
     def __init__(self, ui: MainWindow):
         super().__init__()
@@ -76,6 +78,7 @@ class QtConsole(RichJupyterWidget):
         self._matplotlib_backend_orig = os.environ.get("MPLBACKEND")
         self._ui = ui
         self.codeExecuted.connect(self.setFocus)
+        self.print_action.setShortcut("")
 
     @classmethod
     def get_or_create(cls, ui) -> QtConsole:
@@ -98,8 +101,7 @@ class QtConsole(RichJupyterWidget):
         shell = get_ipython()
 
         if shell is None:
-            # If there is no currently running instance create an in-process
-            # kernel.
+            # If there is no currently running instance create an in-process kernel.
             kernel_manager = QtInProcessKernelManager()
             kernel_manager.start_kernel(show_banner=False)
             kernel_manager.kernel.gui = "qt"
@@ -170,6 +172,8 @@ class QtConsole(RichJupyterWidget):
             ns = {self._main_window_symbol: self._ui}
             self.shell.push(ns)
 
+            self._install_magic()
+
     def execute(self, source=None, hidden=False, interactive=False):
         out = super().execute(source, hidden, interactive)
         self.codeExecuted.emit()
@@ -235,13 +239,26 @@ class QtConsole(RichJupyterWidget):
                 and key == QtCore.Qt.Key.Key_Period
             ):
                 return True  # prevent Ctrl+. from being processed
-            elif (
-                mod & QtCore.Qt.KeyboardModifier.ControlModifier
-                and mod & QtCore.Qt.KeyboardModifier.ShiftModifier
-                and key == QtCore.Qt.Key.Key_P
-            ):
-                return True
         return super().eventFilter(obj, event)
+
+    def _install_magic(self):
+        from IPython import get_ipython  # noqa: F401
+        from IPython.core.magic import (
+            register_line_magic,
+            needs_local_scope,
+        )
+        from himena._cli.install import get_and_install
+
+        if self._magic_installed:
+            return
+
+        @register_line_magic
+        @needs_local_scope
+        def install(line: str, local_ns: dict = {}):
+            args = line.split()
+            get_and_install(args, self._ui.app_profile.name)
+
+        self.__class__._magic_installed = True
 
 
 @lru_cache(maxsize=1)

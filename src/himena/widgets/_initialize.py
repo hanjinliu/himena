@@ -7,6 +7,7 @@ import weakref
 from magicgui.widgets import FunctionGui
 from himena.consts import ParametricWidgetProtocolNames as PWPN
 from himena.types import (
+    AnyContext,
     Parametric,
     WidgetType,
     WidgetConstructor,
@@ -43,7 +44,6 @@ def set_current_instance(name: str, instance: MainWindow[_W]) -> None:
     elif instance in _APP_INSTANCES[name]:
         _APP_INSTANCES[name].remove(instance)
     _APP_INSTANCES[name].append(instance)
-    return None
 
 
 def cleanup():
@@ -54,8 +54,12 @@ def cleanup():
     _APP_INSTANCES.clear()
 
 
-def remove_instance(name: str, instance: MainWindow[_W]) -> None:
+def cleanup_instance(name: str, instance: MainWindow[_W]) -> None:
     """Remove the instance from the list."""
+    for res in instance._plugin_install_results:
+        res.call_teardown(instance)
+    instance.tabs.clear()
+    instance.dock_widgets.clear()
     if name in _APP_INSTANCES:
         instances = _APP_INSTANCES[name]
         if instance in instances:
@@ -63,9 +67,6 @@ def remove_instance(name: str, instance: MainWindow[_W]) -> None:
             instance.model_app.destroy(instance.model_app.name)
         if not instances:
             _APP_INSTANCES.pop(name, None)
-        instance.tabs.clear()
-        instance.dock_widgets.clear()
-    return None
 
 
 def _app_destroyed(app_name) -> None:
@@ -114,17 +115,25 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
         ins = current_instance(app.name)
         if area := ins.tabs.current():
             return area.current()
-        return None
 
     @app.injection_store.mark_provider
     def _provide_data_model() -> WidgetDataModel:
         _LOGGER.debug("providing for %r", WidgetDataModel.__name__)
-        return current_instance(app.name)._provide_file_output()[0]
+        ins = current_instance(app.name)
+        if sub := ins.current_window:
+            model = sub.to_model()
+            return model
+        else:
+            raise ValueError("No active window.")
 
     @app.injection_store.mark_provider
     def _get_clipboard_data() -> ClipboardDataModel:
         _LOGGER.debug("providing for %r", ClipboardDataModel.__name__)
         return current_instance(app.name).clipboard
+
+    @app.injection_store.mark_provider
+    def _provide_any_context() -> AnyContext:
+        return {}
 
     ### processors ###
     @app.injection_store.mark_processor
@@ -135,7 +144,6 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
         if ins._instructions.process_model_output:
             _LOGGER.debug("processing %r", model)
             ins.add_data_model(model)
-        return None
 
     @app.injection_store.mark_processor
     def _process_data_models(models: list[WidgetDataModel]) -> None:
@@ -151,7 +159,6 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
         # set data to clipboard
         ins = current_instance(app.name)
         ins.clipboard = clip_data
-        return None
 
     @app.injection_store.mark_processor
     def _process_parametric(fn: Parametric) -> None:
@@ -173,21 +180,18 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
                     command_id=tracker.command_id,
                     contexts=tracker.contexts,
                 ).construct_workflow()
-        return None
 
     @app.injection_store.mark_processor
     def _process_widget_type(widget: WidgetType) -> None:
         _LOGGER.debug("processing %r", widget)
         ins = current_instance(app.name)
         ins.add_widget(widget)
-        return None
 
     @app.injection_store.mark_processor
     def _process_widget_constructor(con: WidgetConstructor) -> None:
         _LOGGER.debug("processing %r", con)
         ins = current_instance(app.name)
         ins.add_widget(con())
-        return None
 
     @app.injection_store.mark_processor
     def _process_parametric_widget_protocol(widget: ParametricWidgetProtocol) -> None:
@@ -216,7 +220,6 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
                 auto_close=getattr(widget, PWPN.GET_AUTO_CLOSE, lambda: True)(),
                 auto_size=getattr(widget, PWPN.GET_AUTO_SIZE, lambda: True)(),
             )
-        return None
 
     @app.injection_store.mark_processor
     def _process_future(future: Future) -> None:
@@ -229,7 +232,6 @@ def init_application(app: HimenaApplication) -> HimenaApplication:
             )
             future.add_done_callback(cb)
             app._futures.add(future)
-        return None
 
     _APP_INITIALIZED.add(app)
     return app

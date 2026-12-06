@@ -19,9 +19,22 @@ def _is_active_window_editable(ui: "MainWindow") -> bool:
     return False
 
 
+def _is_active_window_can_toggle_editability(ui: "MainWindow") -> bool:
+    if win := ui.current_window:
+        return hasattr(win.widget, "set_editable")
+    return False
+
+
 def _is_active_window_track_modification(ui: "MainWindow") -> bool:
     if win := ui.current_window:
         return win._data_modifications.track_enabled
+    return False
+
+
+def _is_active_window_can_toggle_track_modification(ui: "MainWindow") -> bool:
+    if win := ui.current_window:
+        if mtype := win.model_type():
+            return mtype in ui._action_registry_instance()._modification_trackers
     return False
 
 
@@ -56,13 +69,11 @@ def _get_model_types(ui: "MainWindow") -> str | None:
             return out.split(".")
     except Exception:
         return None
-    return None
 
 
 def _active_window_model_type(ui: "MainWindow") -> str | None:
     if out := _get_model_types(ui):
         return out[0]
-    return None
 
 
 def _active_window_model_subtype_1(ui: "MainWindow") -> str | None:
@@ -70,7 +81,6 @@ def _active_window_model_subtype_1(ui: "MainWindow") -> str | None:
         if len(out) < 2:
             return None
         return out[1]
-    return None
 
 
 def _active_window_model_subtype_2(ui: "MainWindow") -> str | None:
@@ -78,7 +88,6 @@ def _active_window_model_subtype_2(ui: "MainWindow") -> str | None:
         if len(out) < 3:
             return None
         return out[2]
-    return None
 
 
 def _active_window_model_subtype_3(ui: "MainWindow") -> str | None:
@@ -86,13 +95,17 @@ def _active_window_model_subtype_3(ui: "MainWindow") -> str | None:
         if len(out) < 4:
             return None
         return out[3]
-    return None
 
 
 def _active_window_widget_id(ui: "MainWindow") -> str | None:
     if win := ui.current_window:
         return get_widget_class_id(type(win.widget))
-    return None
+
+
+def _is_single_window_mode(ui: "MainWindow") -> bool:
+    if area := ui.tabs.current():
+        return area.is_single_window
+    return False
 
 
 def _get_user_context(ui: "MainWindow") -> dict | None:
@@ -115,10 +128,20 @@ class AppContext(ContextNamespace["MainWindow"]):
         "if the current window is editable",
         _is_active_window_editable,
     )
+    is_supports_editability = ContextKey(
+        False,
+        "if the current window supports toggling editability",
+        _is_active_window_can_toggle_editability,
+    )
     is_active_window_track_modification = ContextKey(
         False,
         "if the current window is tracking user modifications",
         _is_active_window_track_modification,
+    )
+    is_supports_track_modification = ContextKey(
+        False,
+        "if the current window supports toggling modification tracking",
+        _is_active_window_can_toggle_track_modification,
     )
     active_window_state = ContextKey(
         WindowState.NORMAL,
@@ -164,6 +187,11 @@ class AppContext(ContextNamespace["MainWindow"]):
         None,
         "widget class id of the active window",
         _active_window_widget_id,
+    )
+    is_single_window_mode = ContextKey(
+        False,
+        "if the current window is a single-window tab",
+        _is_single_window_mode,
     )
     user_context = ContextKey(
         None,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import TYPE_CHECKING
 import numpy as np
 from qtpy import QtWidgets as QtW
@@ -8,7 +9,10 @@ from superqt import QLabeledDoubleSlider, QToggleSwitch, QElidingLabel
 from superqt.utils import qthrottled
 
 from himena.consts import DefaultFontFamily
-from himena.qt._utils import qsignal_blocker, ndarray_to_qimage
+from himena.widgets import current_instance
+from himena.qt import ndarray_to_qimage, QColoredToolButton
+from himena.qt._qlineedit import QDoubleLineEdit
+from himena_builtins._consts import ICON_PATH
 from himena_builtins.qt.widgets._image_components import QHistogramView
 from himena.utils.enum import StrEnum
 
@@ -42,9 +46,75 @@ class RGBMode(StrEnum):
     GRAY = "Gray"
 
 
+class QZoomInView(QtW.QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setToolTip(
+            "Local Zoom-in View. While moving the mouse over the image, all the items\n"
+            "except for the ROI handles are drawn here."
+        )
+        self._enabled = True
+        self._local_size = 5
+        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_menu)
+
+    def resizeEvent(self, a0):
+        self.setFixedWidth(self.height())
+        return super().resizeEvent(a0)
+
+    def init(self):
+        pixmap = self._make_pixmap(self.height(), enabled=self._enabled)
+        self.setPixmap(pixmap)
+
+    @lru_cache(maxsize=4)
+    def _make_pixmap(self, size: int, enabled: bool) -> QtGui.QPixmap:
+        pixmap = QtGui.QPixmap(size, size)
+        pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+        painter = QtGui.QPainter(pixmap)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QtGui.QColor(128, 128, 128, 63))
+        c = self.width() / 2
+        r = self.width() / 3
+        painter.drawEllipse(QtCore.QRectF(c - r, c - r, 2 * r, 2 * r))
+        if not enabled:
+            painter.drawLine(QtCore.QPointF(c - r, c - r), QtCore.QPointF(c + r, c + r))
+            painter.drawLine(QtCore.QPointF(c - r, c + r), QtCore.QPointF(c + r, c - r))
+        painter.end()
+        return pixmap
+
+    def _make_menu(self):
+        menu = QtW.QMenu(self)
+        action = menu.addAction(
+            "Zoom-in View Enabled",
+            self._toggle_enabled,
+        )
+        action.setCheckable(True)
+        action.setChecked(self._enabled)
+        menu.addSeparator()
+        for i in [3, 5, 7, 11, 17, 25]:
+            s1 = i
+            act = menu.addAction(f"{i} x {i}", lambda s=s1: self._set_size(s))
+            act.setCheckable(True)
+            act.setChecked(s1 == self._local_size)
+        return menu
+
+    def _show_menu(self, *_):
+        menu = self._make_menu()
+        menu.exec(QtGui.QCursor.pos())
+
+    def _toggle_enabled(self):
+        self._enabled = not self._enabled
+        if not self._enabled:
+            self.init()
+
+    def _set_size(self, size: int):
+        self._local_size = size
+
+
 class QImageViewControlBase(QtW.QWidget):
     def __init__(self, image_view: QImageViewBase):
         super().__init__()
+        self._zoom_view = QZoomInView()
         self._image_view = image_view
         layout = QtW.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -54,6 +124,9 @@ class QImageViewControlBase(QtW.QWidget):
         self._interp_check_box.toggled.connect(self._interpolation_changed)
 
         self._hover_info = QElidingLabel()
+        self._hover_info.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self._hover_info.setAlignment(
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
         )
@@ -65,13 +138,51 @@ class QImageViewControlBase(QtW.QWidget):
             layout.addWidget(wdt)
 
     def _widgets_to_add(self) -> list[QtW.QWidget]:
-        return [self._hover_info, self._interp_check_box]
+        return [self._hover_info, self._zoom_view, self._interp_check_box]
 
     def _interpolation_changed(self, checked: bool):
         self._image_view._img_view.setSmoothing(checked)
 
     def update_rgb_channel_dtype(self, is_rgb: bool, nchannels: int, dtype):
         pass
+
+    def _set_zoom_view(self, pos: QtCore.QPointF | None):
+        if pos is None or not self._zoom_view._enabled:
+            self._zoom_view.init()
+        else:
+            # Render local zoom view around cursor
+            zoom_size = self._zoom_view.height()
+            local_size = self._zoom_view._local_size
+            zoom_factor = zoom_size / local_size  # magnification factor
+
+            # Define the region to capture in scene coordinates
+            rect = QtCore.QRectF(
+                pos.x() - local_size / 2,
+                pos.y() - local_size / 2,
+                local_size,
+                local_size,
+            )
+
+            # Create a pixmap to render the zoomed region
+            render_size = int(zoom_size * self.devicePixelRatioF())
+            pixmap = QtGui.QPixmap(render_size, render_size)
+            pixmap.setDevicePixelRatio(self.devicePixelRatioF())
+            pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+            painter = QtGui.QPainter(pixmap)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+
+            # Render items individually, excluding selection handles
+            for item in self._image_view._img_view.iter_items_except_handles(rect):
+                painter.save()
+                painter.setTransform(
+                    QtGui.QTransform.fromScale(zoom_factor, zoom_factor)
+                )
+                painter.translate(-rect.x(), -rect.y())
+                item.paint(painter, QtW.QStyleOptionGraphicsItem(), None)
+                painter.restore()
+
+            painter.end()
+            self._zoom_view.setPixmap(pixmap)
 
 
 class QImageViewControl(QImageViewControlBase):
@@ -92,8 +203,7 @@ class QImageViewControl(QImageViewControlBase):
         self._chn_mode_combo.setToolTip("Method to display multi-channel data")
         self._image_type = ImageType.OTHERS
 
-        self._auto_cont_btn = QtW.QPushButton("Auto")
-        self._auto_cont_btn.setToolTip("Auto contrast")
+        self._auto_cont_btn = QAutoContrastButton(self._auto_contrast, image_view)
 
         self._histogram = QHistogramView()
         self._histogram.setFixedWidth(120)
@@ -103,12 +213,11 @@ class QImageViewControl(QImageViewControlBase):
         self._cmp_mode_combo.currentTextChanged.connect(self._on_complex_mode_change)
         self._chn_vis.stateChanged.connect(self._on_channel_visibility_change)
         self._histogram.clim_changed.connect(self._clim_changed)
-        self._auto_cont_btn.clicked.connect(self._auto_contrast)
         self._chn_mode_combo.currentTextChanged.connect(self._on_channel_mode_change)
 
     def _widgets_to_add(self) -> list[QtW.QWidget]:
         return [
-            self._hover_info, self._cmp_mode_combo, self._chn_vis,
+            self._hover_info, self._zoom_view, self._cmp_mode_combo, self._chn_vis,
             self._chn_mode_combo, self._auto_cont_btn, self._histogram,
             self._interp_check_box,
         ]  # fmt: skip
@@ -146,7 +255,6 @@ class QImageViewControl(QImageViewControlBase):
             self._histogram.setValueFormat(".0f")
         else:
             self._histogram.setValueFormat(".3g")
-        return None
 
     def complex_transform(self, arr: np.ndarray) -> np.ndarray:
         """Transform complex array according to the current complex mode."""
@@ -169,7 +277,7 @@ class QImageViewControl(QImageViewControlBase):
         ch.clim = clim
         idx = ch.channel_index or 0
         imtup = view._current_image_slices[idx]
-        with qsignal_blocker(self._histogram):
+        with QtCore.QSignalBlocker(self._histogram):
             _grays = (RGBMode.GRAY, ChannelMode.GRAY)
             if imtup.visible:
                 arr = ch.transform_image(
@@ -192,7 +300,7 @@ class QImageViewControl(QImageViewControlBase):
             return [True]  # No channels, always visible
         is_composite = self._chn_mode_combo.currentText() == ChannelMode.COMP
         if is_composite:
-            visibilities = self._chn_vis._check_states()
+            visibilities = self._chn_vis.check_states()
         else:
             visibilities = [False] * len(self._chn_vis._toggle_switches)
             sl = self._image_view._dims_slider.value()
@@ -213,13 +321,12 @@ class QImageViewControl(QImageViewControlBase):
         # TODO: auto contrast and update colormap
 
     def _auto_contrast(self):
-        min_ = float("inf")
-        max_ = -float("inf")
-        for item in self._histogram._hist_items:
-            min_ = min(item._edges[0], min_)
-            max_ = max(item._edges[-1], max_)
-        if np.isinf(min_) or np.isinf(max_):
+        """Auto contrast (right click to change settings)."""
+        range_min, range_max = self._histogram._view_range
+        minmax = self._histogram.calc_contrast_limits(*self._auto_cont_btn.qminmax)
+        if minmax is None:
             return
+        min_new, max_new = minmax
 
         view = self._image_view
         sl = view._dims_slider.value()
@@ -227,10 +334,21 @@ class QImageViewControl(QImageViewControlBase):
         if img_slice.dtype.kind == "c":
             img_slice = self.complex_transform(img_slice)
         ch = view.current_channel(sl)
-        ch.clim = (min_, max_)
-        self._histogram.set_view_range(min_, max_)
+        min_old, max_old = ch.clim
+        ch.clim = (min_new, max_new)
         view._set_image_slice(img_slice, ch)
-        self._histogram.set_clim((min_, max_))
+        self._histogram.set_clim((min_new, max_new))
+
+        # ensure both end is visible
+        changed = False
+        if min_new < min_old:
+            range_min = min_new
+            changed = True
+        if max_new > max_old:
+            range_max = max_new
+            changed = True
+        if changed:
+            self._histogram.set_view_range(range_min, range_max)
 
 
 class QImageLabelViewControl(QImageViewControlBase):
@@ -282,6 +400,120 @@ class QInterpolationSwitch(QtW.QAbstractButton):
         return qpixmap.scaled(
             self.width(), self.height(), QtCore.Qt.AspectRatioMode.KeepAspectRatio, tr
         )
+
+
+class QAutoContrastMenu(QtW.QMenu):
+    def __init__(self, parent: QAutoContrastButton):
+        super().__init__(parent)
+        self._btn = parent
+        action = self.addAction("Live Auto Contrast", self._toggle_live_auto_contrast)
+        action.setCheckable(True)
+        action.setChecked(parent._auto_cont_live)
+
+        qmin, qmax = parent.qminmax
+        ac_min, min_widget = _double_line_edit("Min %", qmin, self)
+        ac_max, max_widget = _double_line_edit("Max %", qmax, self)
+
+        @min_widget.valueChanged.connect
+        def _on_min_changed(txt: str):
+            val = float(txt) / 100
+            _, _qmax = parent.qminmax
+            _qmin = val
+            if val > _qmax:
+                _qmax = val
+                max_widget.setText(min_widget.text())
+            parent.qminmax = _qmin, _qmax
+
+        @max_widget.valueChanged.connect
+        def _on_max_changed(txt: str):
+            val = float(txt) / 100
+            _qmin, _ = parent.qminmax
+            _qmax = val
+            if val < _qmin:
+                _qmin = val
+                min_widget.setText(max_widget.text())
+            parent.qminmax = _qmin, _qmax
+
+        self._min_edit = min_widget  # for testing
+        self._max_edit = max_widget  # for testing
+
+        self.addAction(ac_min)
+        self.addAction(ac_max)
+        self.addAction("Apply to others", self._apply_to_others)
+
+    def _apply_to_others(self):
+        from himena_builtins.qt.widgets.image import QImageViewBase
+
+        ui = current_instance()
+        if ui.tabs.len() > 1:
+            resp = ui.exec_choose_one_dialog(
+                message="Apply auto contrast settings to all the images in ...",
+                choices=["Only this tab", "All"],
+                how="palette",
+            )
+        else:
+            resp = "All"
+        if resp == "All":
+            it = ui.iter_windows()
+        elif resp == "Only this tab":
+            it = ui.tabs.current().iter()
+        else:
+            return
+        for win in it:
+            if (
+                isinstance(win.widget, QImageViewBase)
+                and win.widget is not self._btn._image_view
+            ):
+                ctrl = win.widget.control_widget()
+                ctrl._auto_cont_btn.qminmax = self._btn.qminmax
+                ctrl._auto_cont_btn.live = self._btn.live
+                if self._btn.live:
+                    ctrl._auto_cont_btn._callback()
+
+    def _toggle_live_auto_contrast(self):
+        live = self._btn.live = not self._btn.live
+        if live:
+            self._btn._callback()
+
+
+class QAutoContrastButton(QColoredToolButton):
+    def __init__(self, callback, image_view: QImageViewBase | None = None):
+        super().__init__(callback, ICON_PATH / "auto_contrast_once.svg")
+        self._image_view = image_view
+        self.setToolTip("Auto Contrast (right click to change settings)")
+        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._exec_autocontrast_menu)
+        self._auto_cont_live, self._qmin, self._qmax = self.default_params()
+
+    @property
+    def live(self) -> bool:
+        """Whether live auto contrast is applied."""
+        return self._auto_cont_live
+
+    @live.setter
+    def live(self, value: bool):
+        self._auto_cont_live = value
+        self.setCheckable(value)
+        self.setChecked(value)
+
+    @property
+    def qminmax(self) -> tuple[float, float]:
+        """Quantile range for auto contrast."""
+        qmin = max(self._qmin, 0.0)
+        qmax = min(self._qmax, 1.0)
+        return (qmin, qmax)
+
+    @qminmax.setter
+    def qminmax(self, qminmax: tuple[float, float]):
+        self._qmin, self._qmax = qminmax
+
+    def _exec_autocontrast_menu(self, *_):
+        menu = QAutoContrastMenu(self)
+        return menu.exec(QtGui.QCursor.pos())
+
+    @classmethod
+    def default_params(self) -> tuple[bool, float, float]:
+        return False, 0.0, 1.0
 
 
 class QChannelToggleSwitch(QToggleSwitch):
@@ -349,5 +581,39 @@ class QChannelToggleSwitches(QtW.QScrollArea):
     def _emit_state_changed(self):
         self.stateChanged.emit()
 
-    def _check_states(self) -> list[bool]:
+    def check_states(self) -> list[bool]:
         return [sw.isChecked() for sw in self._toggle_switches]
+
+    def set_check_states(self, states: list[bool]):
+        for sw, st in zip(self._toggle_switches, states):
+            sw.setChecked(st)
+
+    def has_channels(self) -> bool:
+        return len(self._toggle_switches) > 0
+
+
+def _double_line_edit(
+    label: str,
+    value: float,
+    parent: QtW.QWidget,
+) -> tuple[QtW.QWidgetAction, QDoubleLineEdit]:
+    # | Min % [0.00 ] |
+    line_edit = QDoubleLineEdit(format(value * 100, ".2f"))
+    line_edit.setMinimum(0.0)
+    line_edit.setMaximum(100.0)
+
+    container = QtW.QWidget()
+    layout = QtW.QHBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    lbl = QtW.QLabel(label)
+    lbl.setFont(QtGui.QFont(DefaultFontFamily, 8))
+    lbl.setFixedWidth(40)
+    lbl.setAlignment(
+        QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+    )
+    layout.addWidget(lbl)
+    layout.addWidget(line_edit)
+
+    action_out = QtW.QWidgetAction(parent)
+    action_out.setDefaultWidget(container)
+    return action_out, line_edit

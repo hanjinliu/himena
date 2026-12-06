@@ -164,8 +164,8 @@ class DataFrameWrapper(ABC):
         """Return the value at the given row and column indices"""
 
     @abstractmethod
-    def get_subset(self, r0, r1, c0, c1) -> DataFrameWrapper:
-        """Return a subset of the dataframe by slicing at df[r0:r1, c0:c1]."""
+    def get_subset(self, r: slice | np.ndarray, c: slice) -> DataFrameWrapper:
+        """Return a subset of the dataframe by slicing at df.iloc[r, c]."""
 
     @abstractmethod
     def num_rows(self) -> int:
@@ -191,7 +191,7 @@ class DataFrameWrapper(ABC):
         """Create a dataframe from a CSV string."""
 
     @abstractmethod
-    def to_csv_string(self, separator: str = ",") -> str:
+    def to_csv_string(self, separator: str = ",", header: bool = True) -> str:
         """Convert the dataframe to a CSV string."""
 
     @abstractmethod
@@ -260,7 +260,7 @@ class DataFrameWrapper(ABC):
 
 class DictWrapper(DataFrameWrapper):
     def __init__(self, df: Mapping[str, np.ndarray]):
-        self._df = df
+        super().__init__(df)
         self._columns = list(df.keys())
 
     def get_item(self, key: tuple[int, int]) -> Any:
@@ -268,9 +268,9 @@ class DictWrapper(DataFrameWrapper):
         col_name = self._columns[c]
         return self._df[col_name][r]
 
-    def get_subset(self, r0, r1, c0, c1) -> DictWrapper:
-        keys = self._columns[c0:c1]
-        return DictWrapper({k: self._df[k][r0:r1] for k in keys})
+    def get_subset(self, r, c) -> DictWrapper:
+        keys = self._columns[c]
+        return DictWrapper({k: self._df[k][r] for k in keys})
 
     def num_rows(self) -> int:
         return len(next(iter(self._df.values()), []))
@@ -300,8 +300,11 @@ class DictWrapper(DataFrameWrapper):
                 data[k].append(v)
         return DictWrapper({k: _as_array(v) for k, v in data.items()})
 
-    def to_csv_string(self, separator: str = ",") -> str:
-        lines = [separator.join(self.column_names())]
+    def to_csv_string(self, separator: str = ",", header: bool = True) -> str:
+        if header:
+            lines = [separator.join(self.column_names())]
+        else:
+            lines = []
         for i in range(self.num_rows()):
             lines.append(
                 separator.join(str(self._df[k][i]) for k in self.column_names())
@@ -357,18 +360,16 @@ class DictWrapper(DataFrameWrapper):
         else:
             raise ValueError(f"DictWrapper does not support writing as a {path.suffix}")
         path.write_text(self.to_csv_string(sep))
-        return None
 
 
 class PandasWrapper(DataFrameWrapper):
-    def __init__(self, df: pd.DataFrame):
-        self._df = df
+    _df: pd.DataFrame
 
     def get_item(self, key: tuple[int, int]) -> Any:
         return self._df.iloc[key]
 
-    def get_subset(self, r0, r1, c0, c1) -> PandasWrapper:
-        return PandasWrapper(self._df.iloc[r0:r1, c0:c1])
+    def get_subset(self, r, c) -> PandasWrapper:
+        return PandasWrapper(self._df.iloc[r, c])
 
     def num_rows(self) -> int:
         return self._df.shape[0]
@@ -395,8 +396,8 @@ class PandasWrapper(DataFrameWrapper):
             str_or_buf = io.StringIO(str_or_buf)
         return PandasWrapper(pd.read_csv(str_or_buf, sep=separator))
 
-    def to_csv_string(self, separator: str = ",") -> str:
-        return self._df.to_csv(sep=separator, index=False)
+    def to_csv_string(self, separator: str = ",", header: bool = True) -> str:
+        return self._df.to_csv(sep=separator, index=False, header=header)
 
     def to_list(self) -> list[list[Any]]:
         return self._df.values.tolist()
@@ -442,14 +443,13 @@ class PandasWrapper(DataFrameWrapper):
 
 
 class PolarsWrapper(DataFrameWrapper):
-    def __init__(self, df: pl.DataFrame):
-        self._df = df
+    _df: pl.DataFrame
 
     def get_item(self, key: tuple[int, int]) -> Any:
         return self._df[key]
 
-    def get_subset(self, r0, r1, c0, c1) -> PolarsWrapper:
-        return PolarsWrapper(self._df[r0:r1, c0:c1])
+    def get_subset(self, r, c) -> PolarsWrapper:
+        return PolarsWrapper(self._df[r, c])
 
     def num_rows(self) -> int:
         return self._df.shape[0]
@@ -498,8 +498,8 @@ class PolarsWrapper(DataFrameWrapper):
             str_or_buf = io.StringIO(str_or_buf)
         return PolarsWrapper(pl.read_csv(str_or_buf, separator=separator))
 
-    def to_csv_string(self, separator: str = ",") -> str:
-        return self._df.write_csv(separator=separator)
+    def to_csv_string(self, separator: str = ",", header: bool = True) -> str:
+        return self._df.write_csv(separator=separator, include_header=header)
 
     def to_list(self) -> list[list[Any]]:
         return [list(row) for row in self._df.iter_rows()]
@@ -537,16 +537,20 @@ class PolarsWrapper(DataFrameWrapper):
 
 
 class PyarrowWrapper(DataFrameWrapper):
-    def __init__(self, df: pa.Table):
-        self._df = df
+    _df: pa.Table
 
     def get_item(self, key: tuple[int, int]) -> Any:
         r, c = key
         col_name = self._df.column_names[c]
         return self._df[col_name][r].as_py()
 
-    def get_subset(self, r0, r1, c0, c1) -> PyarrowWrapper:
-        df_sub = self._df.slice(r0, r1 - r0).select(self._df.column_names[c0:c1])
+    def get_subset(self, r, c) -> PyarrowWrapper:
+        if isinstance(r, slice):
+            r0 = r.start or 0
+            dr = r.stop - r0 if r.stop is not None else self.num_rows() - r0
+            df_sub = self._df.slice(r0, dr).select(self._df.column_names[c])
+        else:
+            df_sub = self._df.select(self._df.column_names[c]).take(pa.array(r))
         return PyarrowWrapper(df_sub)
 
     def num_rows(self) -> int:
@@ -598,8 +602,11 @@ class PyarrowWrapper(DataFrameWrapper):
             pa.csv.read_csv(buf, parse_options=pa.csv.ParseOptions(delimiter=separator))
         )
 
-    def to_csv_string(self, separator: str = ",") -> str:
-        lines = [separator.join(self.column_names())]
+    def to_csv_string(self, separator: str = ",", header: bool = True) -> str:
+        if header:
+            lines = [separator.join(self.column_names())]
+        else:
+            lines = []
         for a in self._df.to_pylist():
             a: dict[str, Any]
             lines.append(separator.join(str(cell) for cell in a.values()))
@@ -643,7 +650,7 @@ class PyarrowWrapper(DataFrameWrapper):
             pyarrow.feather.write_feather(self._df, path)
         else:
             raise ValueError(
-                "Cannot write a pandas dataframe to a file with the given extension "
+                "Cannot write a pyarrow dataframe to a file with the given extension "
                 f"{path.suffix!r}"
             )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from concurrent.futures import Future
 import inspect
 from pathlib import Path
 from typing import (
@@ -18,22 +19,20 @@ import math
 import weakref
 
 from psygnal import Signal
-from himena import _providers
 from himena._descriptors import SaveToPath
 from himena.consts import ParametricWidgetProtocolNames as PWPN
 from himena.layout import Layout, VBoxLayout, HBoxLayout, VStackLayout
 from himena.plugins import _checker
 from himena.types import (
-    FutureInfo,
     Margins,
     NewWidgetBehavior,
     Size,
+    UseSubWindow,
     WidgetDataModel,
     WindowState,
     WindowRect,
 )
 from himena.utils.collections import FrozenList
-from himena.workflow import ProgrammaticMethod
 from himena.widgets._wrapper import (
     _HasMainWindowRef,
     SubWindow,
@@ -43,7 +42,7 @@ from himena.widgets._wrapper import (
 
 if TYPE_CHECKING:
     from himena.widgets import BackendMainWindow
-    from concurrent.futures import Future
+    from IPython.lib.pretty import RepresentationPrinter
 
     PathOrPaths = str | Path | list[str | Path]
 
@@ -59,16 +58,19 @@ class SemiMutableSequence(Sequence[_T]):
     def __repr__(self) -> str:
         return f"{type(self).__name__}({list(self)})"
 
-    def _repr_pretty_(self, p, cycle):
-        if cycle:
+    def _repr_pretty_(self, p: RepresentationPrinter, cycle: bool):
+        if len(self) == 0:
+            p.text(f"{type(self).__name__}([])")
+        elif cycle:
             p.text(f"{type(self).__name__}(...)")
         else:
             p.text(f"{type(self).__name__}([\n")
+            num = len(p.stack)
             for item in self:
-                p.text("  ")
+                p.text("  " * num)
                 p.pretty(item)
                 p.text(",\n")
-            p.text("])")
+            p.text("  " * (num - 1) + "])")
 
     def clear(self):
         """Clear all the contents of the list."""
@@ -104,6 +106,8 @@ class SemiMutableSequence(Sequence[_T]):
 class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
     """An area containing multiple sub-windows."""
 
+    renamed = Signal(str)
+
     def __init__(self, main_window: BackendMainWindow[_W], hash_value: Hashable):
         super().__init__(main_window)
         self._hash_value = hash_value
@@ -113,6 +117,7 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         self._minimized_window_stack_layout._reanchor(Size(*main_window._area_size()))
         # the tab-specific result stack
         self._result_stack_ref: Callable[[], _W | None] = lambda: None
+        self._is_single_window: bool = False
 
     @property
     def layouts(self) -> FrozenList[Layout]:
@@ -138,12 +143,17 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         _checker.call_widget_closed_callback(widget)
         win.closed.emit()
 
-    def _pop_no_emit(self, index: int) -> tuple[SubWindow[_W], _W]:
+    def _pop_no_emit(
+        self,
+        index: int,
+        delete: bool = True,
+    ) -> tuple[SubWindow[_W], _W]:
         main = self._main_window()
         win = self[index]
         widget = win.widget  # get widget here to avoid garbage collection
-        main._del_widget_at(self._tab_index(), index)
-        main._remove_control_widget(widget)
+        _, front = win._split_interface_and_frontend()
+        main._del_widget_at(self._tab_index(), index, delete=delete)
+        main._remove_control_widget(front, delete=delete)
         if isinstance(sb := win.save_behavior, SaveToPath):
             main._himena_main_window._history_closed.add((sb.path, sb.plugin))
         return win, widget
@@ -195,7 +205,12 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
     @property
     def name(self) -> str:
         """Name of the tab area."""
-        return self._main_window()._get_tab_name_list()[self._tab_index()]
+        return self._main_window()._tab_title(self._tab_index())
+
+    @name.setter
+    def name(self, name: str) -> None:
+        self._main_window()._set_tab_title(self._tab_index(), name)
+        self.renamed.emit(name)
 
     @property
     def current_index(self) -> int | None:
@@ -210,6 +225,34 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
     def title(self) -> str:
         """Title of the tab area."""
         return self._main_window()._tab_title(self._tab_index())
+
+    @property
+    def is_single_window(self) -> bool:
+        """Whether the tab is in single-window mode."""
+        return self._is_single_window
+
+    @property
+    def is_alive(self) -> bool:
+        """Whether the tab area is still alive in the main window."""
+        main = self._main_window()
+        for i in range(main._num_tabs()):
+            if main._tab_hash(i) == self._hash_value:
+                return True
+        return False
+
+    def _mark_as_single_window_mode(self) -> None:
+        main = self._main_window()
+        sub_win = self[0]
+        sub_win.state = WindowState.MAX
+
+        @sub_win.renamed.connect
+        def _rename_tab(new_title: str) -> None:
+            with self.renamed.blocked():
+                self.name = new_title
+
+        self.renamed.connect_setattr(sub_win, "title", maxargs=1)
+        main._mark_tab_as_single_window_mode(self._tab_index())
+        self._is_single_window = True
 
     def add_widget(
         self,
@@ -235,8 +278,13 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
             `widget` property.
         """
         main = self._main_window()
+        ui = main._himena_main_window
+        if self.is_single_window:
+            target_tab = ui.add_tab(title)
+        else:
+            target_tab = self
         sub_window = SubWindow(widget=widget, main_window=main)
-        self._process_new_widget(sub_window, title, auto_size)
+        target_tab._process_new_widget(sub_window, title, auto_size)
         main._move_focus_to(sub_window._split_interface_and_frontend()[1])
         _checker.call_theme_changed_callback(widget, main._himena_main_window.theme)
         return sub_window
@@ -451,28 +499,23 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         _checker.call_widget_added_callback(sub_window.widget)
         main._himena_main_window.events.window_added.emit(sub_window)
         sub_window._alive = True
-        return None
 
     def add_data_model(self, model: WidgetDataModel) -> SubWindow[_W]:
         """Add a widget data model as a widget."""
-        if not isinstance(model, WidgetDataModel):
-            raise TypeError(
-                f"input model must be an instance of WidgetDataModel, got {model!r}"
-            )
-        if len(model.workflow) == 0:
-            # this case may happen if this method was programatically called
-            wf = ProgrammaticMethod(output_model_type=model.type).construct_workflow()
-            model = model.model_copy(update={"workflow": wf})
         ui = self._main_window()._himena_main_window
-        widget = ui._pick_widget(model)
-        ui.set_status_tip(f"Data model {model.title!r} added.", duration=1)
-        sub_win = self.add_widget(widget, title=model.title)
-        sub_win._update_from_returned_model(model)
-        if rect_factory := model.window_rect_override:
-            rect = WindowRect.from_tuple(*rect_factory(sub_win.size))
-            sub_win.rect = rect
-        if model.extension_default is not None:
-            sub_win._extension_default_fallback = model.extension_default
+        return self._add_data_model(model, ui._pick_widget(model))
+
+    def _add_data_model(self, model: WidgetDataModel, widget: _W) -> SubWindow[_W]:
+        if isinstance(_use_sub := model.output_window_type, UseSubWindow):
+            sub_win = self.add_widget(widget, title=model.title)
+            sub_win._update_from_returned_model(model)
+            if rect_factory := _use_sub.window_rect_override:
+                rect = WindowRect.from_tuple(*rect_factory(sub_win.size))
+                sub_win.rect = rect
+            if model.extension_default is not None:
+                sub_win._extension_default_fallback = model.extension_default
+        else:
+            raise ValueError("Unsupported output window type.")
         return sub_win
 
     def read_file(
@@ -506,31 +549,15 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         plugin: str | None = None,
     ) -> list[SubWindow[_W]]:
         """Read multiple files and open as new sub-windows in this tab."""
-        models = self._paths_to_models(file_paths, plugin=plugin)
-        out = [self.add_data_model(model) for model in models]
         ui = self._main_window()._himena_main_window
+        models = ui._paths_to_models(file_paths, plugin=plugin)
+        out = [self.add_data_model(model) for model in models]
         if len(out) == 1:
             ui.set_status_tip(f"File opened: {out[0].title}", duration=5)
         elif len(out) > 1:
             _titles = ", ".join(w.title for w in out)
             ui.set_status_tip(f"File opened: {_titles}", duration=5)
         return out
-
-    def _paths_to_models(self, file_paths: PathOrPaths, plugin: str | None = None):
-        ins = _providers.ReaderStore.instance()
-        file_paths = _norm_paths(file_paths)
-        reader_path_sets = [
-            (ins.pick(file_path, plugin=plugin), file_path) for file_path in file_paths
-        ]
-        models = [
-            reader.read_and_update_source(file_path)
-            for reader, file_path in reader_path_sets
-        ]
-        ui = self._main_window()._himena_main_window
-        ui._recent_manager.append_recent_files(
-            [(fp, reader.plugin_str) for reader, fp in reader_path_sets]
-        )
-        return models
 
     def read_files_async(
         self,
@@ -539,14 +566,7 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
     ) -> Future:
         """Read multiple files asynchronously and return a future."""
         ui = self._main_window()._himena_main_window
-        file_paths = _norm_paths(file_paths)
-        future = ui._executor.submit(self._paths_to_models, file_paths, plugin=plugin)
-        if len(file_paths) == 1:
-            ui.set_status_tip(f"Opening: {file_paths[0].as_posix()}", duration=5)
-        else:
-            ui.set_status_tip(f"Opening {len(file_paths)} files", duration=5)
-        FutureInfo(list[WidgetDataModel]).set(future)  # set info for injection store
-        return future
+        return ui.read_files_async(file_paths, plugin=plugin, tab=self)
 
     def save_session(
         self,
@@ -557,10 +577,9 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         """Save the current session to a file."""
         from himena.session import dump_tab_to_zip
 
-        dump_tab_to_zip(
+        return dump_tab_to_zip(
             self, file_path, save_copies=save_copies, allow_calculate=allow_calculate
         )
-        return None
 
     def tile_windows(
         self,
@@ -584,7 +603,6 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
                 sub = self[idx]
                 rect = WindowRect.from_tuple(x, y, w, h)
                 main._set_window_rect(sub.widget, rect, inst)
-        return None
 
     def _norm_index_or_name(self, index_or_name: int | str) -> int:
         if isinstance(index_or_name, str):
@@ -670,7 +688,7 @@ class TabList(SemiMutableSequence[TabArea[_W]], _HasMainWindowRef[_W], Generic[_
             return None
 
     def __len__(self) -> int:
-        return len(self._main_window()._get_tab_name_list())
+        return self._main_window()._num_tabs()
 
     def __iter__(self):
         main = self._main_window()
@@ -691,7 +709,7 @@ class TabList(SemiMutableSequence[TabArea[_W]], _HasMainWindowRef[_W], Generic[_
     @property
     def names(self) -> list[str]:
         """List of names of the tabs."""
-        return self._main_window()._get_tab_name_list()
+        return [self._main_window()._tab_title(i) for i in range(len(self))]
 
     def current(self, default: _T = None) -> TabArea[_W] | _T:
         """Get the current tab or a default value."""
@@ -712,6 +730,9 @@ class TabList(SemiMutableSequence[TabArea[_W]], _HasMainWindowRef[_W], Generic[_
     def current_index(self, index: int):
         self._main_window()._set_current_tab_index(index)
 
+    def _get_by_hash(self, hash: Hashable) -> TabArea[_W] | None:
+        return self._tab_areas.get(hash, None)
+
 
 class DockWidgetList(
     SemiMutableSequence[DockWidget[_W]], _HasMainWindowRef[_W], Generic[_W]
@@ -725,8 +746,9 @@ class DockWidgetList(
 
     def __delitem__(self, index: int) -> None:
         dock = self[index]
+        _checker.call_widget_closed_callback(dock.widget)
         self._main_window()._del_dock_widget(dock._frontend_widget())
-        self._dock_widget_set.pop(dock)
+        self._dock_widget_set.pop(dock, None)
 
     def __len__(self) -> int:
         return len(self._dock_widget_set)
@@ -739,7 +761,6 @@ class DockWidgetList(
 
     def _add_dock_widget(self, dock: DockWidget[_W]) -> None:
         self._dock_widget_set[dock] = dock.widget
-        return None
 
     def widget_for_id(self, id: uuid.UUID) -> DockWidget[_W] | None:
         """Pick the dock widget by its ID."""
@@ -747,21 +768,7 @@ class DockWidgetList(
             if id != _dock._identifier:
                 continue
             return _dock
-        return None
 
 
 def _make_title(i: int) -> str:
     return f"Untitled-{i}"
-
-
-def _norm_paths(file_paths: PathOrPaths) -> list[Path | list[Path]]:
-    if isinstance(file_paths, (str, Path)):
-        file_paths = [file_paths]
-    out = []
-    for file_path in file_paths:
-        if isinstance(file_path, (str, Path)):
-            file_path = Path(file_path)
-        else:
-            file_path = [Path(p) for p in file_path]
-        out.append(file_path)
-    return out

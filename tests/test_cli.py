@@ -8,6 +8,8 @@ from himena._cli.install import uninstall_outdated
 def test_simple():
     sys.argv = ["himena", "--import-time"]
     main()
+    sys.argv = ["himena", "--version"]
+    main()
 
 PROF_NAME = "test"
 
@@ -24,6 +26,8 @@ def test_list_plugins():
     sys.argv = ["himena", "--new", PROF_NAME]
     main()
     sys.argv = ["himena", "--list-plugins"]
+    main()
+    sys.argv = ["himena", "--list-processes"]
     main()
     sys.argv = ["himena", PROF_NAME, "--list-plugins"]
     main()

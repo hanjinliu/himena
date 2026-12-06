@@ -7,11 +7,16 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import warnings
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 from qtpy.QtCore import Qt
-from app_model.types import KeyBindingRule, KeyBinding, SimpleKeyBinding
+from app_model.types import KeyBinding, SimpleKeyBinding
 from app_model.backends.qt import QCommandAction, QModelMenu, QKeyBindingSequence
 from superqt import ensure_main_thread
 
 from himena.consts import MonospaceFontFamily
+from himena.plugins.install import (
+    find_conflicting_commands,
+    restore_default_keybindings,
+    update_keybinding,
+)
 
 if TYPE_CHECKING:
     from himena._app_model import HimenaApplication
@@ -59,11 +64,14 @@ class QKeybindEdit(QtW.QWidget):
         _LOGGER.info("Keybindings registered: %s -> %s", command_id, new_shortcut)
         self._table.update_table_from_model_app(self._ui.model_app)
         self._table.filter_by_text(self._search.text())  # re-filter
+        # NOTE: only the original command ID is stored in the profile. The keybindings
+        # of its aliases are restored from it on startup.
         self._ui.app_profile.with_keybinding_override(new_shortcut, command_id).save()
         _LOGGER.info("Keybinding override saved")
         qui = self._ui._backend_main_window
+        command_ids = set(self._ui.model_app.command_id_and_aliases(command_id))
         for qa in _iter_command_action(qui._menubar.actions() + qui._toolbar.actions()):
-            if qa._command_id == command_id:
+            if qa._command_id in command_ids:
                 parts = [
                     SimpleKeyBinding.from_str(part) for part in new_shortcut.split(", ")
                 ]
@@ -73,24 +81,13 @@ class QKeybindEdit(QtW.QWidget):
         _LOGGER.info("Restoring keybindings.")
         qui = self._ui._backend_main_window
         app = self._ui.model_app
-        for ko in self._ui.app_profile.keybinding_overrides:
-            keybind = app.keybindings.get_keybinding(ko.command_id)
-            if keybind:
-                app.keybindings._keymap.pop(keybind.keybinding.to_int(), -1)
-        self._ui.app_profile.keybinding_overrides.clear()
-        self._ui.app_profile.save()
+        restore_default_keybindings(app, self._ui.app_profile)
         for qa in _iter_command_action(qui._menubar.actions() + qui._toolbar.actions()):
-            if action := self._ui.model_app.registered_actions.get(qa._command_id):
-                if action.keybindings:
-                    for kb in action.keybindings:
-                        if kb.primary:
-                            app.keybindings.register_keybinding_rule(
-                                action.id, KeyBindingRule(primary=kb.primary)
-                            )
-                            kb_obj = app.keybindings.get_keybinding(
-                                action.id
-                            ).keybinding
-                            qa.setShortcut(QKeyBindingSequence(kb_obj))
+            if action := app.registered_actions.get(qa._command_id):
+                if kb_registered := app.keybindings.get_keybinding(action.id):
+                    qa.setShortcut(QKeyBindingSequence(kb_registered.keybinding))
+                else:
+                    qa.setShortcut(QtGui.QKeySequence())
         self._table.update_table_from_model_app(self._ui.model_app)
         self._table.filter_by_text(self._search.text())  # re-filter
 
@@ -142,7 +139,9 @@ class QKeybindTable(QtW.QTableWidget):
         self.cellChanged.connect(self._update_keybinding)
 
     def update_table_from_model_app(self, app: HimenaApplication):
-        commands_to_skip = app._dynamic_command_ids
+        # Alias commands are duplicates of their original command, thus should not be
+        # listed here. Their keybindings are updated along with the original one.
+        commands_to_skip = app._dynamic_command_ids | app._command_aliases.keys()
         commands = sorted(
             (cmd[1] for cmd in app.commands if cmd[1].id not in commands_to_skip),
             key=lambda cmd: cmd.title,
@@ -179,7 +178,6 @@ class QKeybindTable(QtW.QTableWidget):
                 # self.setItem(i, H.WEIGHT, _item_basic(weight))  # hide for now
                 self.setItem(i, H.SOURCE, _item_basic(source))
                 self.setItem(i, H.COMMAND_ID, _item_basic(cmd_id, monospace=True))
-        return None
 
     def filter_by_text(self, text: str) -> list[bool] | None:
         text = text.lower().strip()
@@ -229,7 +227,6 @@ class QKeybindTable(QtW.QTableWidget):
             else:
                 for i in range(self.rowCount()):
                     self.setRowHidden(i, False)
-        return None
 
     @contextmanager
     def block_context(self):
@@ -251,7 +248,9 @@ class QKeybindTable(QtW.QTableWidget):
         command_id = self.item(row, H.COMMAND_ID).text()
         kbd_current = self._app.keybindings.get_keybinding(command_id)
         if kbd_current is None or kbd_current.keybinding.to_text() != new_shortcut:
-            conflictions = self._get_confliction_command_ids(new_shortcut, command_id)
+            conflictions = find_conflicting_commands(
+                self._app, new_shortcut, command_id
+            )
             if conflictions:
                 warnings.warn(
                     f"Keybinding {new_shortcut} probably conflicts with the following "
@@ -259,25 +258,8 @@ class QKeybindTable(QtW.QTableWidget):
                     RuntimeWarning,
                     stacklevel=2,
                 )
-            if kbd_current is not None:
-                self._app.keybindings._keymap.pop(kbd_current.keybinding.to_int(), -1)
-            if new_shortcut:
-                kb = KeyBindingRule(primary=new_shortcut.replace(", ", " "))
-                self._app.keybindings.register_keybinding_rule(command_id, kb)
+            update_keybinding(self._app, command_id, new_shortcut)
             self.keybinding_updated.emit(command_id, new_shortcut)
-
-    def _get_confliction_command_ids(
-        self, keybinding: str, except_for: str
-    ) -> list[str]:
-        conflictions: list[str] = []
-        for kbd in self._app.keybindings:
-            if kbd.command_id == except_for:
-                continue
-            if kbd.keybinding.to_text() == keybinding:
-                # TODO: check "when" to avoid adding conflictions of independent
-                # keybindings.
-                conflictions.append(kbd.command_id)
-        return conflictions
 
 
 def _item_basic(

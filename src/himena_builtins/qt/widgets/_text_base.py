@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Callable, Iterator
 
 from qtpy import QtWidgets as QtW
 from qtpy import QtGui, QtCore
 
 from himena.consts import MonospaceFontFamily
+from himena.widgets import show_tooltip
 from himena.qt._qfinderwidget import QFinderWidget
 
 POINT_SIZES: list[int] = [5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72]  # fmt: skip
@@ -15,6 +16,7 @@ TAB_SIZES: list[int] = [1, 2, 3, 4, 5, 6, 7, 8]
 class QMainTextEdit(QtW.QPlainTextEdit):
     def __init__(self, parent: QtW.QWidget | None = None):
         super().__init__(parent)
+        self.setMouseTracking(True)
         self.setWordWrapMode(QtGui.QTextOption.WrapMode.NoWrap)
         font = QtGui.QFont(MonospaceFontFamily, 10)
         self._default_font = font
@@ -25,10 +27,20 @@ class QMainTextEdit(QtW.QPlainTextEdit):
         self._highlight = None
         self._language = "Plain Text"
         self._code_theme = "default"
-        self._finder_widget = None
+        self._finder_widget: QFinderWidget | None = None
+        self.set_click_action(lambda p: False, lambda p: False)
 
     def is_modified(self) -> bool:
         return self.document().isModified()
+
+    def set_click_action(
+        self,
+        check_clickable: Callable[[str], bool],
+        clicked_action: Callable[[str], bool],
+    ):
+        """Define what text is clickable and what happens when clicked."""
+        self._check_clickable = check_clickable
+        self._clicked_action = clicked_action
 
     def syntax_highlight(self, lang: str | None = None):
         """Highlight syntax."""
@@ -41,7 +53,6 @@ class QMainTextEdit(QtW.QPlainTextEdit):
 
         highlight = CodeSyntaxHighlight(self.document(), lang, theme=self._code_theme)
         self._highlight = highlight
-        return None
 
     def tab_size(self):
         return self._tab_size
@@ -330,6 +341,50 @@ class QMainTextEdit(QtW.QPlainTextEdit):
                 fd.move(self.width() - fd.width() - vbar.width() - 3, 5)
             else:
                 fd.move(self.width() - fd.width() - 3, 5)
+
+    def mouseMoveEvent(self, e: QtGui.QMouseEvent):
+        """Change cursor to pointing hand when hovering over URLs"""
+        _can_click = self._url_under_pos(e.pos()) is not None
+        if _can_click:
+            show_tooltip("Ctrl+Click to open", behavior="until_move")
+        if (e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier) and _can_click:
+            self.viewport().setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        else:
+            self.viewport().setCursor(QtCore.Qt.CursorShape.IBeamCursor)
+        return super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if (e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier) and (
+            part := self._url_under_pos(e.pos())
+        ):
+            if self._clicked_action(part):
+                return
+        return super().mouseReleaseEvent(e)
+
+    def _url_under_pos(self, pos: QtCore.QPoint) -> str | None:
+        cursor = self.cursorForPosition(pos)
+        cursor.select(QtGui.QTextCursor.SelectionType.WordUnderCursor)
+
+        # Get the full line to check for URLs
+        text_cursor = self.textCursor()
+        text_cursor.setPosition(cursor.selectionStart())
+        text_cursor.movePosition(QtGui.QTextCursor.MoveOperation.StartOfLine)
+        text_cursor.movePosition(
+            QtGui.QTextCursor.MoveOperation.EndOfLine,
+            QtGui.QTextCursor.MoveMode.KeepAnchor,
+        )
+        line = text_cursor.selectedText()
+
+        # Check if we're hovering over a URL
+        char_pos = cursor.positionInBlock()
+        parts = line.split()
+        start = 0
+        for part in parts:
+            len_part = len(part)
+            end = start + len_part + 1
+            if start <= char_pos <= end and self._check_clickable(part):
+                return part
+            start += len_part + 1  # +1 for the space between parts
 
 
 def _get_indents(text: str, tab_spaces: int = 4) -> str:

@@ -2,6 +2,7 @@
 
 [![PyPI - Version](https://img.shields.io/pypi/v/himena.svg)](https://pypi.org/project/himena)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/himena.svg)](https://pypi.org/project/himena)
+[![Python package index download statistics](https://img.shields.io/pypi/dm/himena.svg)](https://pypistats.org/packages/himena)
 [![codecov](https://codecov.io/gh/hanjinliu/himena/graph/badge.svg?token=7BS2gF92SL)](https://codecov.io/gh/hanjinliu/himena)
 
 -----
@@ -38,10 +39,16 @@ Tutorial, developer's guide, and API reference are available at the [documentati
 
 ## Installation
 
-`himena` is available on PyPI.
+Stand-alone installers (no Python required) for Windows, macOS and Linux are
+available on the [releases page](https://github.com/hanjinliu/himena/releases).
+
+`himena` is also available on [PyPI](https://pypi.org/project/himena/).
 
 ```shell
-pip install himena -U
+pip install himena -U  # minimal dependencies
+pip install himena[recommended] -U  # ready to use with recommended optional dependencies
+pip install himena[pyqt6] -U  # install with PyQt6 UI support
+pip install himena[web] -U  # install with web UI support
 ```
 
 Alternatively, you can install the latest version from GitHub.
@@ -53,6 +60,8 @@ pip install -e .
 ```
 
 ## Start application
+
+Command `himena` will be available after installation.
 
 ```shell
 himena
@@ -67,4 +76,5 @@ You can customize `himena` for your needs by installing plugins. Here's some exa
 - [himena-seaborn](https://github.com/hanjinliu/himena-seaborn): [seaborn](https://github.com/mwaskom/seaborn) plotting.
 - [himena-lmfit](https://github.com/hanjinliu/himena-lmfit): Curve fitting and parameter optimization using [lmfit](https://lmfit.github.io/lmfit-py/model.html).
 - [himena-bio](https://github.com/hanjinliu/himena-bio): widgets and commands for basic bioinformatics analysis using [biopython](https://github.com/biopython/biopython).
+- [himena-relion](https://github.com/hanjinliu/himena-relion): A modern RELION GUI built on `himena`.
 - [napari-himena](https://github.com/hanjinliu/napari-himena): Sending data between `napari` and `himena`.

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Callable, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 
 from app_model import Application
 import in_n_out
@@ -7,7 +7,9 @@ from himena._app_model._command_registry import CommandsRegistry
 from himena.types import WidgetDataModel, FutureInfo, WindowRect
 
 if TYPE_CHECKING:
+    from himena import MainWindow
     from concurrent.futures import Future
+    from typing import Iterator
 
 
 def get_model_app(name: str) -> HimenaApplication:
@@ -27,8 +29,20 @@ class HimenaApplication(Application):
             raise_synchronous_exceptions=True,
         )
         self._dynamic_command_ids: set[str] = set()
+        # Maps an alias command ID to the command ID it is an alias of.
+        self._command_aliases: dict[str, str] = {}
         self._futures: set[Future] = set()
         self._attributes: dict[str, object] = {}
+
+    def iter_command_aliases(self, command_id: str) -> Iterator[str]:
+        """Yield all the command IDs that are aliases of the given command."""
+        for alias_id, orig_id in self._command_aliases.items():
+            if orig_id == command_id:
+                yield alias_id
+
+    def command_id_and_aliases(self, command_id: str) -> list[str]:
+        """The given command ID followed by all of its alias command IDs."""
+        return [command_id, *self.iter_command_aliases(command_id)]
 
     @property
     def attributes(self) -> dict[str, object]:
@@ -51,14 +65,12 @@ class HimenaApplication(Application):
             type_hint = info.type_hint
         else:
             type_hint = None
+        ui = current_instance()
         if isinstance(result, WidgetDataModel) and info is not None:
             if info.track is not None and len(result.workflow) == 0:
                 result.workflow = info.track.to_workflow(info.kwargs)
             if result.update_inplace and info.track and info.track.contexts:
-                ui = current_instance()
-                input_window = ui._window_for_workflow_id(info.track.contexts[0].value)
-                input_window.update_model(result)
-                input_window._update_model_workflow(result.workflow)
+                ui._process_update_inplace(info.track.contexts, result)
                 return None  # no need to process
             elif (top_left := info.top_left) is not None:
                 # this clause is used to move the output window to the geometry of
@@ -73,8 +85,34 @@ class HimenaApplication(Application):
                     def rov(size):
                         return WindowRect(_left, _top, *size)
 
-                result.window_rect_override = rov
-        self.injection_store.process(result, type_hint=type_hint)
+                result = result.use_subwindow(window_rect_override=rov)
+
+            add_data_model_func = _add_data_model_func(ui, info)
+            if ui._instructions.process_model_output:
+                add_data_model_func(result)
+        elif (
+            isinstance(result, list)
+            and all(isinstance(m, WidgetDataModel) for m in result)
+            and info is not None
+        ):
+            add_data_model_func = _add_data_model_func(ui, info)
+            if ui._instructions.process_model_output:
+                for model in result:
+                    add_data_model_func(model)
+        else:
+            self.injection_store.process(result, type_hint=type_hint)
+
+
+def _add_data_model_func(
+    ui: MainWindow,
+    info: FutureInfo,
+) -> Callable[[WidgetDataModel], Any]:
+    for tab in ui.tabs:
+        if tab._hash_value == info.tab_hash:
+            add_data_model_func = tab.add_data_model
+    else:
+        add_data_model_func = ui.add_data_model
+    return add_data_model_func
 
 
 class HimenaInjectionStore(in_n_out.Store):

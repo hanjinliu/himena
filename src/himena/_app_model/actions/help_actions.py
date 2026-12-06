@@ -28,7 +28,7 @@ def open_github_repo() -> None:
 
 @ACTIONS.append_from_fn(
     id="documentation",
-    title="Documentation",
+    title="himena documentation",
     menus=[{"id": MenuId.HELP, "group": "98_open-site-group"}],
 )
 def open_documentation() -> None:
@@ -76,7 +76,18 @@ def show_about(ui: MainWindow) -> None:
         except ImportError:
             pass
 
-    lines.append("")
+    # add Qt dependency (such as pyqt6=6.10.0)
+    lines.append("<b>Qt:</b>")
+    try:
+        import qtpy
+    except Exception:  # qtpy raises an error if no Qt binding is installed
+        lines.append("&nbsp;&nbsp;not available")
+    else:
+        lines.append(f"&nbsp;&nbsp;qtpy={qtpy.__version__}")
+        qt_ver = qtpy.PYQT_VERSION or qtpy.PYSIDE_VERSION
+        qt_api = qtpy.API
+        lines.append(f"&nbsp;&nbsp;{qt_api}={qt_ver}")
+
     lines.append("<b>Python:</b>")
     lines.append(f"&nbsp;&nbsp;{sys.version}")
     lines.append("<b>Platform:</b>")
@@ -89,4 +100,3 @@ def show_about(ui: MainWindow) -> None:
         how="buttons",
     ):
         ui.clipboard = ClipboardDataModel(html=info)
-    return None
