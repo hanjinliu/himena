@@ -307,13 +307,18 @@ def doc_to_whats_this(doc: str):
     return doc_dedent
 
 
+def is_web_backend(backend_main_window) -> bool:
+    """True if the backend main window is the web (NiceGUI) backend."""
+    return type(backend_main_window).__module__.startswith("himena.web")
+
+
 def raise_if_web_backend(backend_main_window, feature: str) -> None:
     """Raise NotImplementedError if the backend main window is the web backend.
 
     Some features are still implemented only with Qt. Creating a Qt widget without a
     QApplication aborts the Python process, so it must be checked beforehand.
     """
-    if type(backend_main_window).__module__.startswith("himena.web"):
+    if is_web_backend(backend_main_window):
         raise NotImplementedError(f"{feature} is not available in the web backend yet.")
 
 

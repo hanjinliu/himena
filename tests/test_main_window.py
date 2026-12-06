@@ -260,6 +260,30 @@ def test_setting_dialog_contents(himena_ui: MainWindowQt, qtbot: QtBot):
     keybind_edit._table._update_keybinding(0, 1)
     keybind_edit._restore_default_btn.click()
 
+def test_startup_commands_panel(himena_ui: MainWindowQt, qtbot: QtBot):
+    from himena.qt.settings._startup_commands import QStartupCommandsPanel
+
+    prof = himena_ui.app_profile
+    prof.model_copy(update={"startup_commands": [("new-tab", {"x": 1})]}).save()
+    try:
+        panel = QStartupCommandsPanel(himena_ui)
+        qtbot.addWidget(panel)
+        assert panel._text_edit.toPlainText() == "new-tab"
+        panel._text_edit.setPlainText("new-tab\n\n  unknown-command-xyz \n")
+        panel._apply_changes()
+        assert "unknown-command-xyz" in panel._msg_label.text()
+        # parameters are kept
+        assert himena_ui.app_profile.startup_commands == [
+            ("new-tab", {"x": 1}),
+            ("unknown-command-xyz", None),
+        ]
+        panel._text_edit.setPlainText("new-tab")
+        panel._apply_changes()
+        assert panel._msg_label.text() == "Changes applied."
+        assert himena_ui.app_profile.startup_commands == [("new-tab", {"x": 1})]
+    finally:
+        himena_ui.app_profile.with_startup_commands([]).save()
+
 def test_plugin_list_editor_keeps_unlisted_plugins(himena_ui: MainWindowQt, qtbot: QtBot):
     from himena.qt.settings._plugins import QPluginListEditor
 

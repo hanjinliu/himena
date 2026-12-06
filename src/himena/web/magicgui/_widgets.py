@@ -31,6 +31,7 @@ from himena.web.magicgui import _backend as _bk
 if TYPE_CHECKING:
     from magicgui.type_map import TypeMap
 
+    from himena.web._drag import DragSource
     from himena.widgets import SubWindow
 
 _JS_ARROW_KEYS = (
@@ -309,10 +310,37 @@ def _to_window(value: Any) -> Any:
     return value
 
 
+def _types_match(types: list[str] | None, source: DragSource) -> bool:
+    if types is None:
+        return True
+    model_type = source.type
+    return model_type is not None and any(is_subtype(model_type, t) for t in types)
+
+
+def _is_droppable_window(source: DragSource) -> bool:
+    from himena.widgets import ParametricWindow
+
+    return (
+        source.is_window
+        and source.window is not None
+        and not isinstance(source.window, ParametricWindow)
+    )
+
+
+def _set_drop_handler(widget: Any) -> None:
+    from himena.web._drag import set_drop_handler
+
+    set_drop_handler(
+        _bk.root_element(widget), widget._accepts_drop, widget._drop_source
+    )
+
+
 class SubWindowDrop(CategoricalWidget):
     """Choose a window of the main window (the drop area in the Qt backend).
 
-    The list of windows is updated when the dropdown is opened.
+    The list of windows is updated when the dropdown is opened. A window can also be
+    dropped here by dragging its title bar with the middle button (or Ctrl + left
+    button).
     """
 
     def __init__(self, value=Undefined, *, types=None, layout=None, **kwargs):
@@ -325,9 +353,20 @@ class SubWindowDrop(CategoricalWidget):
             widget_type=_bk.ComboBox,
             **kwargs,
         )
+        _set_drop_handler(self)
 
     def _list_windows(self, *_) -> list[tuple[str, Any]]:
         return list_windows(self._types)
+
+    def _accepts_drop(self, source: DragSource) -> bool:
+        return (
+            self.enabled
+            and _is_droppable_window(source)
+            and _types_match(self._types, source)
+        )
+
+    def _drop_source(self, source: DragSource) -> None:
+        self.value = source.window
 
     @property
     def value(self):
@@ -383,6 +422,16 @@ class ModelDrop(SubWindowDrop):
             return out
         return out.to_model()
 
+    def _accepts_drop(self, source: DragSource) -> bool:
+        if not self.enabled or source.model is None:
+            return False
+        if source.is_window and not _is_droppable_window(source):
+            return False
+        return _types_match(self._types, source)
+
+    def _drop_source(self, source: DragSource) -> None:
+        self.value = source.window if source.is_window else source.data_model()
+
 
 class SubWindowListDrop(CategoricalWidget):
     """Choose windows of the main window (the drop list in the Qt backend)."""
@@ -399,9 +448,22 @@ class SubWindowListDrop(CategoricalWidget):
             widget_type=_bk.Select,
             **kwargs,
         )
+        _set_drop_handler(self)
 
     def _list_windows(self, *_) -> list[tuple[str, Any]]:
         return list_windows(self._types)
+
+    def _accepts_drop(self, source: DragSource) -> bool:
+        return (
+            self.enabled
+            and _is_droppable_window(source)
+            and _types_match(self._types, source)
+        )
+
+    def _drop_source(self, source: DragSource) -> None:
+        windows = SubWindowListDrop.get_value(self)
+        if all(win is not source.window for win in windows):
+            self.value = [*windows, source.window]
 
     @property
     def value(self):

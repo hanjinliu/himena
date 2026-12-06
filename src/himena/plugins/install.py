@@ -155,6 +155,68 @@ def override_keybindings(app: HimenaApplication, prof: AppProfile) -> None:
             )
 
 
+def find_conflicting_commands(
+    app: HimenaApplication,
+    keybinding: str,
+    except_for: str,
+) -> list[str]:
+    """Command IDs that already use the keybinding (aliases of `except_for` excluded).
+
+    `keybinding` is the text representation of app-model, such as "Ctrl+Shift+K".
+    """
+    out: list[str] = []
+    ignored = set(app.command_id_and_aliases(except_for))
+    for kbd in app.keybindings:
+        if kbd.command_id in ignored:
+            continue
+        if kbd.keybinding.to_text() == keybinding:
+            # TODO: check "when" to avoid listing independent keybindings.
+            out.append(kbd.command_id)
+    return out
+
+
+def update_keybinding(app: HimenaApplication, command_id: str, keybinding: str) -> bool:
+    """Replace the keybinding of the command (and its aliases) in the application.
+
+    `keybinding` is the text representation of app-model, such as "Ctrl+Shift+K", or
+    "Ctrl+K, Ctrl+O" for a chord. An empty string removes the keybinding. Return True
+    if the keybinding was changed. The profile is not updated by this function.
+    """
+    current = app.keybindings.get_keybinding(command_id)
+    if current is not None and current.keybinding.to_text() == keybinding:
+        return False
+    if current is None and not keybinding:
+        return False
+    if current is not None:
+        app.keybindings._keymap.pop(current.keybinding.to_int(), None)
+    if keybinding:
+        rule = KeyBindingRule(primary=keybinding.replace(", ", " "))
+        # alias commands must share the keybinding with the original command
+        for cmd_id in app.command_id_and_aliases(command_id):
+            app.keybindings.register_keybinding_rule(cmd_id, rule)
+    return True
+
+
+def restore_default_keybindings(app: HimenaApplication, prof: AppProfile) -> None:
+    """Remove the keybinding overrides from the application and the profile."""
+    overridden: list[str] = []
+    for ko in prof.keybinding_overrides:
+        for command_id in app.command_id_and_aliases(ko.command_id):
+            if keybind := app.keybindings.get_keybinding(command_id):
+                app.keybindings._keymap.pop(keybind.keybinding.to_int(), None)
+            overridden.append(command_id)
+    prof.keybinding_overrides.clear()
+    prof.save()
+    # re-register the default keybindings of the commands that were overridden
+    for command_id in overridden:
+        if action := app.registered_actions.get(command_id):
+            for kb in action.keybindings or []:
+                if kb.primary:
+                    app.keybindings.register_keybinding_rule(
+                        action.id, KeyBindingRule(primary=kb.primary)
+                    )
+
+
 @dataclass
 class GlobalConfig:
     num_recent_files_to_show: int = config_field(default=10)

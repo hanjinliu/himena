@@ -10,6 +10,8 @@ from himena_builtins.web.widgets.dataframe import (
 from himena_builtins.web.widgets.array import WebArrayView
 from himena_builtins.web.widgets.function import WebFunctionEdit
 from himena_builtins.web.widgets.image import WebImageView, WebImageLabelView
+from himena_builtins.web.widgets.excel import WebExcelEdit
+from himena_builtins.web.widgets.workflow import WebWorkflowView
 
 __all__ = [
     "WebTextEdit",
@@ -26,4 +28,6 @@ __all__ = [
     "WebFunctionEdit",
     "WebImageView",
     "WebImageLabelView",
+    "WebExcelEdit",
+    "WebWorkflowView",
 ]

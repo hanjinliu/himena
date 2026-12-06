@@ -285,6 +285,16 @@ class AppProfile(BaseModel):
         """Return a new profile with new plugin configs."""
         return self.model_copy(update={"plugin_configs": configs})
 
+    def with_startup_commands(self, command_ids: Iterable[str]) -> "AppProfile":
+        """Return a new profile with new startup commands.
+
+        The parameters of the commands that are already in the startup commands are
+        kept, and new commands are executed without parameters.
+        """
+        params = dict(self.startup_commands)
+        commands = [(cmd, params.get(cmd)) for cmd in command_ids]
+        return self.model_copy(update={"startup_commands": commands})
+
     def with_warning_filters(self, filters: list[WarningFilter]) -> "AppProfile":
         """Return a new profile with new warning filters."""
         return self.model_copy(update={"warning_filters": list(filters)})
@@ -345,6 +355,13 @@ class AppProfile(BaseModel):
             for dock in cb._all_widgets:
                 # the internal widget should always has the method "update_configs"
                 dock.update_configs(params)
+
+    @field_validator("startup_commands", mode="before")
+    def _validate_startup_commands(cls, value):
+        # The settings dialog of older versions saved the command IDs only.
+        if isinstance(value, list):
+            return [(each, None) if isinstance(each, str) else each for each in value]
+        return value
 
     @field_validator("name")
     def _validate_name(cls, value):

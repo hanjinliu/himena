@@ -7,11 +7,16 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import warnings
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 from qtpy.QtCore import Qt
-from app_model.types import KeyBindingRule, KeyBinding, SimpleKeyBinding
+from app_model.types import KeyBinding, SimpleKeyBinding
 from app_model.backends.qt import QCommandAction, QModelMenu, QKeyBindingSequence
 from superqt import ensure_main_thread
 
 from himena.consts import MonospaceFontFamily
+from himena.plugins.install import (
+    find_conflicting_commands,
+    restore_default_keybindings,
+    update_keybinding,
+)
 
 if TYPE_CHECKING:
     from himena._app_model import HimenaApplication
@@ -76,24 +81,7 @@ class QKeybindEdit(QtW.QWidget):
         _LOGGER.info("Restoring keybindings.")
         qui = self._ui._backend_main_window
         app = self._ui.model_app
-        prof = self._ui.app_profile
-        overridden: list[str] = []
-        for ko in prof.keybinding_overrides:
-            for command_id in app.command_id_and_aliases(ko.command_id):
-                keybind = app.keybindings.get_keybinding(command_id)
-                if keybind:
-                    app.keybindings._keymap.pop(keybind.keybinding.to_int(), -1)
-                overridden.append(command_id)
-        prof.keybinding_overrides.clear()
-        prof.save()
-        # re-register the default keybindings of the commands that were overridden
-        for command_id in overridden:
-            if action := app.registered_actions.get(command_id):
-                for kb in action.keybindings or []:
-                    if kb.primary:
-                        app.keybindings.register_keybinding_rule(
-                            action.id, KeyBindingRule(primary=kb.primary)
-                        )
+        restore_default_keybindings(app, self._ui.app_profile)
         for qa in _iter_command_action(qui._menubar.actions() + qui._toolbar.actions()):
             if action := app.registered_actions.get(qa._command_id):
                 if kb_registered := app.keybindings.get_keybinding(action.id):
@@ -260,7 +248,9 @@ class QKeybindTable(QtW.QTableWidget):
         command_id = self.item(row, H.COMMAND_ID).text()
         kbd_current = self._app.keybindings.get_keybinding(command_id)
         if kbd_current is None or kbd_current.keybinding.to_text() != new_shortcut:
-            conflictions = self._get_confliction_command_ids(new_shortcut, command_id)
+            conflictions = find_conflicting_commands(
+                self._app, new_shortcut, command_id
+            )
             if conflictions:
                 warnings.warn(
                     f"Keybinding {new_shortcut} probably conflicts with the following "
@@ -268,28 +258,8 @@ class QKeybindTable(QtW.QTableWidget):
                     RuntimeWarning,
                     stacklevel=2,
                 )
-            if kbd_current is not None:
-                self._app.keybindings._keymap.pop(kbd_current.keybinding.to_int(), -1)
-            if new_shortcut:
-                kb = KeyBindingRule(primary=new_shortcut.replace(", ", " "))
-                # alias commands must share the keybinding with the original command
-                for cmd_id in self._app.command_id_and_aliases(command_id):
-                    self._app.keybindings.register_keybinding_rule(cmd_id, kb)
+            update_keybinding(self._app, command_id, new_shortcut)
             self.keybinding_updated.emit(command_id, new_shortcut)
-
-    def _get_confliction_command_ids(
-        self, keybinding: str, except_for: str
-    ) -> list[str]:
-        conflictions: list[str] = []
-        ignored = set(self._app.command_id_and_aliases(except_for))
-        for kbd in self._app.keybindings:
-            if kbd.command_id in ignored:
-                continue
-            if kbd.keybinding.to_text() == keybinding:
-                # TODO: check "when" to avoid adding conflictions of independent
-                # keybindings.
-                conflictions.append(kbd.command_id)
-        return conflictions
 
 
 def _item_basic(
