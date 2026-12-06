@@ -1979,6 +1979,46 @@ body.himena-model-dragging * {
   white-space: nowrap;
 }
 
+/* ---------------- web page viewer ---------------- */
+
+.himena-url-view {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.himena-url-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  /* the page is shown as it is in a browser tab, whatever the theme is */
+  background-color: #ffffff;
+}
+
+.himena-url-hint {
+  margin: auto;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-url-control {
+  flex-wrap: nowrap;
+}
+
+.himena-url-edit {
+  width: 280px;
+  font-size: 12px;
+}
+
+.himena-url-edit .q-field__native {
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 24px;
+}
+
 /* ---------------- workflow viewer ---------------- */
 
 .himena-workflow {

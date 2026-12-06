@@ -88,6 +88,7 @@ class QMainWindow(QModelMainWindow, widgets.BackendMainWindow[QtW.QWidget]):
 
     _himena_main_window: MainWindow
     _app: HimenaApplication
+    __himena_app_backend__ = "qt"
     status_tip_requested = QtCore.Signal(str, float)
     notification_requested = QtCore.Signal(str, float, str, dict)
     window_rect_changed = QtCore.Signal()

@@ -1447,6 +1447,140 @@ def test_guess_json_indent():
     assert _guess_indent("") == 2
 
 
+@pytest.mark.parametrize(
+    "text, url",
+    [
+        ("8000", "http://localhost:8000/"),
+        (" 8888/lab?x=1 ", "http://localhost:8888/lab?x=1"),
+        (":5000", "http://localhost:5000/"),
+        ("localhost:8050/#/page", "http://localhost:8050/#/page"),
+        ("127.0.0.1:6006", "http://127.0.0.1:6006/"),
+        ("[::1]:8000", "http://[::1]:8000/"),
+        ("https://[::1]:8443/a", "https://[::1]:8443/a"),
+        ("http://app.localhost", "http://app.localhost/"),
+        ("example.com", "https://example.com/"),
+        ("example.com:8080/docs", "https://example.com:8080/docs"),
+        ("http://192.168.0.1:8000", "http://192.168.0.1:8000/"),
+        ("HTTPS://Example.com/A", "https://Example.com/A"),
+    ],
+)
+def test_normalize_url(text, url):
+    from himena_builtins.web.widgets.url import normalize_url
+
+    assert normalize_url(text) == url
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "javascript:alert(1)",
+        "data:text/html,<p>hi</p>",
+        "file:///C:/a.html",
+        "ftp://localhost/",
+        "http://",
+        "localhost:port",
+    ],
+)
+def test_normalize_url_error(text):
+    from himena_builtins.web.widgets.url import normalize_url
+
+    with pytest.raises(ValueError):
+        normalize_url(text)
+
+
+def test_url_view(web_ui):
+    from himena.plugins import AppActionRegistry
+    from himena_builtins.web.widgets import WebUrlView
+
+    # the command is shown in the "New" menu, and is enabled only in the web backend
+    backend = web_ui._backend_main_window
+    file_menu = backend._menubar._props["menus"][0]
+    new_menu = next(c for c in file_menu["children"] if c.get("title") == "New ...")
+    action = AppActionRegistry.instance()._actions["builtins:open-url"]
+    assert action.title in [c.get("title") for c in new_menu["children"]]
+    assert action.enablement.eval({"backend": "web"})
+    assert not action.enablement.eval({"backend": "qt"})
+
+    # an empty page is opened in a new tab
+    web_ui.exec_action("builtins:open-url")
+    assert len(web_ui.tabs) == 1
+    tab = web_ui.tabs[0]
+    assert tab.is_single_window
+    win = tab[0]
+    view = win.widget
+    assert isinstance(view, WebUrlView)
+    frame = view._frame
+    control = view.control_widget()
+    assert view.url == ""
+    assert "src" not in frame._props
+    assert not frame.visible and view._hint.visible
+    assert control.url_edit.value == ""
+    assert control.url_edit._props["autofocus"]
+    assert win.to_model().value == ""
+    view.reload()  # nothing to reload
+    assert "key" not in frame._props
+
+    # the URL is entered in the address bar
+    control.url_edit.set_value("8888/lab")
+    control._on_enter()
+    assert view.url == frame._props["src"] == "http://localhost:8888/lab"
+    assert control.url_edit.value == "http://localhost:8888/lab"
+    assert not control.url_edit._props["autofocus"]
+    assert frame.visible and not view._hint.visible
+    assert "allow-scripts" in frame._props["sandbox"].split()
+    # the page in the frame cannot navigate the application away
+    assert "allow-top-navigation" not in frame._props["sandbox"]
+    model = win.to_model()
+    assert model.value == "http://localhost:8888/lab"
+    assert model.type == StandardType.URL
+    assert model.title == "localhost:8888/lab"
+    assert not win._need_ask_save_before_close()
+
+    # pages of other hosts
+    control.url_edit.set_value("example.com/docs")
+    control._on_enter()
+    assert view.url == frame._props["src"] == "https://example.com/docs"
+    control.url_edit.set_value("javascript:alert(1)")
+    with pytest.raises(ValueError):
+        control._on_enter()
+    assert view.url == frame._props["src"] == "https://example.com/docs"
+
+    # reloading creates a new frame
+    key = frame._props.get("key")
+    view.reload()
+    assert frame._props["key"] != key
+
+    # an empty URL clears the page
+    control.url_edit.set_value("")
+    control._on_enter()
+    assert view.url == ""
+    assert "src" not in frame._props
+    assert not frame.visible and view._hint.visible
+
+    # opened as a sub-window
+    win = web_ui.add_object("http://127.0.0.1:8000", type=StandardType.URL)
+    assert isinstance(win.widget, WebUrlView)
+    assert win.widget.url == "http://127.0.0.1:8000/"
+    with pytest.raises(ValueError):
+        win.widget.update_model(
+            WidgetDataModel(value="javascript:alert(1)", type=StandardType.URL)
+        )
+
+
+def test_read_url_file(web_ui, tmp_path):
+    from himena_builtins.web.widgets import WebUrlView
+
+    path = tmp_path / "page.url"
+    path.write_text("[InternetShortcut]\nURL=https://example.com/a\n")
+    web_ui.read_file(path)
+    tab = web_ui.tabs.current()
+    assert tab.is_single_window
+    assert isinstance(tab[0].widget, WebUrlView)
+    assert tab[0].widget.url == "https://example.com/a"
+
+
 def test_dict_view(web_ui):
     from himena_builtins.web.widgets import WebDictView
 

@@ -229,6 +229,7 @@ class WebMainWindow(BackendMainWindow[Element]):
     """The NiceGUI implementation of the himena main window."""
 
     _himena_main_window: MainWindow[Element]
+    __himena_app_backend__ = "web"
 
     def __init__(self, app: HimenaApplication, backend: str):
         from himena.app import get_event_loop_handler

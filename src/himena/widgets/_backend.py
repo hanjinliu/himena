@@ -41,6 +41,7 @@ _T = TypeVar("_T")
 class BackendMainWindow(Generic[_W]):  # pragma: no cover
     _himena_main_window: MainWindow[_W]
     _event_loop_handler: EventLoopHandler
+    __himena_app_backend__: str
 
     def __init_subclass__(cls) -> None:
         for name in dir(BackendMainWindow):
