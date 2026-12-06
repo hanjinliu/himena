@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, TYPE_CHECKING
-from encodings import aliases, normalize_encoding
+from encodings import normalize_encoding
 
 from qtpy import QtWidgets as QtW
 from qtpy import QtGui, QtCore
@@ -14,24 +14,17 @@ from himena.standards.model_meta import TextMeta
 from himena.plugins import validate_protocol, config_field
 from himena.widgets import current_instance
 
-from himena.utils.collections import OrderedSet
-from himena.utils.misc import lru_cache
 from himena.qt import QComboButton, QColorSwatch
 from himena_builtins.qt.widgets._text_base import QMainTextEdit, POINT_SIZES, TAB_SIZES
 from himena_builtins.qt.widgets._shared import labeled, spacer_widget
+from himena_builtins._text_utils import (  # noqa: F401
+    find_language_from_path,
+    get_encodings,
+    get_languages,
+)
 
 if TYPE_CHECKING:
     from himena.style import Theme
-
-_POPULAR_LANGUAGES = [
-    "Plain Text", "Python", "C++", "C", "Java", "JavaScript", "HTML", "CSS", "SQL",
-    "Rust", "Go", "TypeScript", "Shell", "Ruby", "PHP", "Swift", "Kotlin", "Dart", "R",
-    "Scala", "Perl", "Lua", "Haskell", "Julia", "MATLAB", "Markdown", "YAML", "JSON",
-    "XML", "TOML", "PowerShell", "Batch", "C#", "Objective-C",
-]  # fmt: skip
-_POPULAR_ENCODINGS = [
-    "utf-8", "utf-16", "ascii", "latin-1", "shift-jis", "gbk", "euc-kr",
-]  # fmt: skip
 
 
 class QTextEdit(QtW.QWidget):
@@ -399,46 +392,6 @@ class TextEditConfigs:
         label="Default tab size.",
         choices=TAB_SIZES,
     )
-
-
-@lru_cache(maxsize=1)
-def get_languages() -> OrderedSet[str]:
-    """Get all languages supported by pygments."""
-    from pygments.lexers import get_all_lexers
-
-    langs: OrderedSet[str] = OrderedSet()
-    for lang in _POPULAR_LANGUAGES:
-        langs.add(lang)
-    for lang, _aliases, _extensions, _ in get_all_lexers(plugins=True):
-        langs.add(lang)
-    return langs
-
-
-@lru_cache(maxsize=1)
-def get_encodings() -> OrderedSet[str]:
-    """Get popular encodings."""
-    encs: OrderedSet[str] = OrderedSet()
-    for enc in _POPULAR_ENCODINGS:
-        encs.add(enc)
-    for enc in aliases.aliases.values():
-        encs.add(enc.replace("_", "-"))
-    return encs
-
-
-def find_language_from_path(path: str) -> str | None:
-    """Detect language from file path."""
-    from pygments.lexers import get_lexer_for_filename
-    from pygments.util import ClassNotFound
-
-    # pygment lexer for svg is not available
-    if path.endswith(".svg"):
-        return "XML"
-
-    try:
-        lexer = get_lexer_for_filename(path)
-        return lexer.name
-    except ClassNotFound:
-        return None
 
 
 class QTextControl(QtW.QWidget):

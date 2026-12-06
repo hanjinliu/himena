@@ -6,6 +6,7 @@ from magicgui.widgets.bases import ValueWidget
 from magicgui.types import Undefined
 from magicgui.application import use_app
 from magicgui.backends._qtpy.widgets import QBaseStringWidget
+from himena.magicgui._utils import float_to_str
 from himena.qt._qlineedit import (
     QIntLineEdit,
     QDoubleLineEdit,
@@ -254,15 +255,3 @@ class FloatListEdit(LineEdit):
         else:
             value_str = ", ".join(float_to_str(part) for part in value)
         super().set_value(value_str)
-
-
-def float_to_str(value: int | float):
-    if isinstance(value, int) or hasattr(value, "__index__"):
-        value_str = str(value)
-        if len(value_str) > 5:
-            value_str = format(value, ".8g")
-        return value_str
-    out = format(value, ".8g")
-    if "." not in out and "e" not in out:
-        return f"{out}.0"
-    return out

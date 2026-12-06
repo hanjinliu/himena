@@ -25,7 +25,7 @@ from himena.standards.roi import (
 from himena.data_wrappers import wrap_dataframe, read_csv, wrap_array
 from himena.utils.misc import table_to_text as _table_to_text
 from himena.utils.html import html_to_plain_text
-from himena.qt.magicgui import ToggleButtons
+from himena.magicgui import get_magicgui_widget_class
 
 
 @register_conversion_rule(
@@ -161,7 +161,7 @@ def table_to_text(model: WidgetDataModel) -> Parametric:
         preview=True,
         end_of_text={
             "choices": [("none", ""), ("newline", "\n")],
-            "widget_type": ToggleButtons,
+            "widget_type": get_magicgui_widget_class("ToggleButtons"),
         },
     )
     def convert_table_to_text(
@@ -247,7 +247,10 @@ def dataframe_to_image_rois(model: WidgetDataModel) -> Parametric:
     """Convert a data frame data into image ROIs."""
 
     @configure_gui(
-        roi_type={"choices": ["rectangle", "point"], "widget_type": ToggleButtons}
+        roi_type={
+            "choices": ["rectangle", "point"],
+            "widget_type": get_magicgui_widget_class("ToggleButtons"),
+        }
     )
     def convert_dataframe_to_image_rois(
         roi_type: str,

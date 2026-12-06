@@ -26,6 +26,8 @@ class HimenaCliNamespace(argparse.Namespace):
     port: int = 49200
     quit: bool = False
     version: bool = False
+    web_host: str = "127.0.0.1"
+    web_port: int = 49280
 
     def assert_args_not_given(self) -> None:
         if self.profile is not None or self.path is not None:
@@ -66,12 +68,13 @@ class HimenaCliNamespace(argparse.Namespace):
     def action_new(self):
         _assert_profile_not_none(self.new)
         self.assert_args_not_given()
-        from himena.profile import new_app_profile
+        from himena.profile import new_app_profile, parse_profile_spec
 
-        new_app_profile(self.new)
+        name, backend = parse_profile_spec(self.new)
+        new_app_profile(name, backend=backend)
         print(
-            f"Profile {self.new!r} is created. You can start the application with:\n"
-            f"$ himena {self.new}"
+            f"Profile {name!r} ({backend} backend) is created. You can start the "
+            f"application with:\n$ himena {name}"
         )
 
     def action_list_processes(self):
@@ -136,7 +139,11 @@ class HimenaArgumentParser(argparse.ArgumentParser):
         )
         self.add_argument(
             "--new", default=None,
-            help="Create a new profile with the given name."
+            help=(
+                "Create a new profile with the given name. The GUI backend of the "
+                "profile can be given as 'name[web]' (default is 'name[qt]'), which "
+                "cannot be changed later."
+            )
         )
         self.add_argument(
             "--remove", default=None,
@@ -200,6 +207,18 @@ class HimenaArgumentParser(argparse.ArgumentParser):
         self.add_argument(
             "--version", "-v", action="store_true",
             help="Show the version and exit."
+        )
+        self.add_argument(
+            "--web-host", type=str, default="127.0.0.1",
+            help=(
+                "Host name of the web UI server (for profiles of the web backend). Use "
+                "0.0.0.0 only if you trust all the machines in the network, because the "
+                "UI can run any Python code."
+            ),
+        )
+        self.add_argument(
+            "--web-port", type=int, default=49280,
+            help="Port number of the web UI server (for profiles of the web backend).",
         )
         # fmt: on
 

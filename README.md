@@ -47,6 +47,8 @@ available on the [releases page](https://github.com/hanjinliu/himena/releases).
 ```shell
 pip install himena -U  # minimal dependencies
 pip install himena[recommended] -U  # ready to use with recommended optional dependencies
+pip install himena[pyqt6] -U  # install with PyQt6 UI support
+pip install himena[web] -U  # install with web UI support
 ```
 
 Alternatively, you can install the latest version from GitHub.

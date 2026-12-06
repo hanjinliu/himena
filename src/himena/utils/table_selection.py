@@ -7,7 +7,7 @@ import numpy as np
 if TYPE_CHECKING:
     from himena.types import WidgetDataModel
     from himena.widgets import SubWindow
-    from himena.qt.magicgui import SelectionEdit
+    from himena.magicgui import SelectionEdit
 
 # Single 2D selection in the form of ((row start, row stop), (col start, col stop))
 # We should avoid using slice because it is not serializable.
@@ -354,7 +354,7 @@ def table_selection_gui_option(
     For many cases, the default value can be nicely determined by the `auto_select()`
     function.
     """
-    from himena.qt.magicgui import SelectionEdit
+    from himena.magicgui import SelectionEdit
 
     return {"widget_type": SelectionEdit, "getter": range_getter(ref), "value": default}
 

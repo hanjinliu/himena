@@ -13,7 +13,7 @@ from himena.widgets import SubWindow
 
 from himena.standards import plotting as hplt
 from himena.standards.model_meta import DictMeta, TableMeta
-from himena.qt.magicgui import AxisPropertyEdit, DictEdit
+from himena.magicgui import AxisPropertyEdit, DictEdit
 from himena._app_model import AppContext as _ctx
 
 _MENU = [MenuId.TOOLS_PLOT, "/model_menu/plot"]

@@ -483,7 +483,9 @@ class MainWindow(Generic[_W]):
             if model.extension_default is not None:
                 sub_win._extension_default_fallback = model.extension_default
         else:  # pragma: no cover
-            sub_win = _tab_to_be_used(self).add_data_model(model)
+            # NOTE: pass the widget already created. Creating another one is a waste,
+            # and some backends (such as the web) keep the unused widget alive.
+            sub_win = _tab_to_be_used(self)._add_data_model(model, widget)
         return sub_win
 
     def add_data_model_as_popup(self, model: WidgetDataModel) -> None:

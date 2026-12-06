@@ -150,10 +150,16 @@ class RecentFileManager:
             all_info = all_info[-self._n_history :]
         _path.write_text(json.dumps(all_info, indent=2))
 
-        # TODO: Don't use Qt!
-        from superqt.utils import ensure_main_thread
+        from himena._utils import qt_application_exists
 
-        ensure_main_thread(self.update_menu)()
+        if qt_application_exists():
+            # TODO: Don't use Qt!
+            from superqt.utils import ensure_main_thread
+
+            ensure_main_thread(self.update_menu)()
+        else:
+            # the web backend updates menus in its GUI thread on `menus_changed`
+            self.update_menu()
 
     def action_for_file(
         self,

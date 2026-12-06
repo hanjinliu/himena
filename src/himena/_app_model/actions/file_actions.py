@@ -510,6 +510,9 @@ def copy_screenshot_window(ui: MainWindow) -> ClipboardDataModel:
 )
 def show_setting_dialog(ui: MainWindow):
     """Open a dialog to edit the application profile."""
+    from himena._utils import raise_if_web_backend
+
+    raise_if_web_backend(ui._backend_main_window, "The settings dialog")
     from himena.qt.settings import QSettingsDialog
 
     return QSettingsDialog(ui).exec()

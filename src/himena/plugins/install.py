@@ -19,10 +19,18 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+# Name of the module variable of a plugin that maps the GUI backends to the modules
+# that implement the plugin, such as {"qt": "my_plugin.qt.widgets", "web": ...}. The
+# module for the backend in use is installed instead (nothing, if not in the map).
+BACKEND_IMPL_VARIABLE = "__himena_backend_impl__"
+
+
 def install_plugins(
-    app: HimenaApplication, plugins: list[str]
+    app: HimenaApplication,
+    plugins: list[str],
+    backend: str = "qt",
 ) -> list[PluginInstallResult]:
-    """Install plugins to the application."""
+    """Install plugins to the application for the GUI backend."""
     from himena.plugins import AppActionRegistry
     from himena.profile import load_app_profile
 
@@ -33,13 +41,19 @@ def install_plugins(
         print("======================")
         print("  Plugin import time ")
         print("======================")
+    # the mock backend uses the plugins for Qt
+    if backend in ("qt", "mock"):
+        impl_backend = "qt"
+    else:
+        impl_backend = backend
     for name in plugins:
-        if name in reg._installed_plugins:
+        if (name, impl_backend) in reg._installed_plugin_keys:
             continue
-        if install_result := _install_one(name, show_import_time):
+        if install_result := _install_one(name, show_import_time, impl_backend):
             results.append(install_result)
+        reg._installed_plugin_keys.add((name, impl_backend))
     reg.install_to(app)
-    reg._installed_plugins.extend(plugins)
+    reg._installed_plugins.extend(p for p in plugins if p not in reg._installed_plugins)
     prof = load_app_profile(app.name)
 
     _resolve_config_conflict(prof.plugin_configs, reg._plugin_default_configs)
@@ -64,7 +78,9 @@ def _resolve_config_conflict(
         incoming[cfg_key] = cfg_dict
 
 
-def _install_one(name: str, show_import_time: bool) -> PluginInstallResult | None:
+def _install_one(
+    name: str, show_import_time: bool, backend: str = "qt"
+) -> PluginInstallResult | None:
     _time_0 = timer()
     _exc = None
     if isinstance(name, str):
@@ -79,22 +95,21 @@ def _install_one(name: str, show_import_time: bool) -> PluginInstallResult | Non
 
             mod_namespace = runpy.run_path(name)
         else:
-            try:
-                mod = import_module(name)
-            except ModuleNotFoundError:
-                _LOGGER.error(
-                    f"Plugin module {name} is not installed but is listed in the "
-                    "application profile."
-                )
+            mod_namespace = _import_plugin_module(name)
+            if mod_namespace is None:
                 return None
-            except Exception as e:
-                msg = "".join(traceback.format_exception(type(e), e, e.__traceback__))
-                _LOGGER.error(
-                    f"Error installing plugin {name}, traceback follows:\n{msg}"
-                )
-                _exc = e
-                return None
-            mod_namespace = vars(mod)
+            if (impls := mod_namespace.get(BACKEND_IMPL_VARIABLE)) is not None:
+                backend_group = backend.split(".")[0]
+                if (impl_name := impls.get(backend_group)) is None:
+                    _LOGGER.info(
+                        "Plugin %r is not implemented for the %s backend.",
+                        name,
+                        backend_group,
+                    )
+                    return None
+                mod_namespace = _import_plugin_module(impl_name)
+                if mod_namespace is None:
+                    return None
     else:
         raise TypeError(f"Invalid plugin type: {type(name)}")
 
@@ -108,6 +123,23 @@ def _install_one(name: str, show_import_time: bool) -> PluginInstallResult | Non
     return PluginInstallResult(
         name, _msec, _exc, startup=startup_callback, teardown=teardown_callback
     )
+
+
+def _import_plugin_module(name: str) -> dict[str, Any] | None:
+    """Import the plugin module and return its namespace (None if failed)."""
+    try:
+        mod = import_module(name)
+    except ModuleNotFoundError:
+        _LOGGER.error(
+            f"Plugin module {name} is not installed but is listed in the "
+            "application profile."
+        )
+        return None
+    except Exception as e:
+        msg = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        _LOGGER.error(f"Error installing plugin {name}, traceback follows:\n{msg}")
+        return None
+    return vars(mod)
 
 
 def override_keybindings(app: HimenaApplication, prof: AppProfile) -> None:

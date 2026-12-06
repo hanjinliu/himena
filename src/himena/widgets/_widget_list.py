@@ -503,7 +503,9 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
     def add_data_model(self, model: WidgetDataModel) -> SubWindow[_W]:
         """Add a widget data model as a widget."""
         ui = self._main_window()._himena_main_window
-        widget = ui._pick_widget(model)
+        return self._add_data_model(model, ui._pick_widget(model))
+
+    def _add_data_model(self, model: WidgetDataModel, widget: _W) -> SubWindow[_W]:
         if isinstance(_use_sub := model.output_window_type, UseSubWindow):
             sub_win = self.add_widget(widget, title=model.title)
             sub_win._update_from_returned_model(model)
