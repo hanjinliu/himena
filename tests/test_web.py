@@ -1649,6 +1649,7 @@ def test_image_widgets_are_registered():
 
 
 def test_settings_dialog(web_ui):
+    from app_model.types import KeyBinding
     from nicegui import json as ng_json
 
     from himena.web.settings import SettingsDialog, show_settings_dialog
@@ -1677,20 +1678,22 @@ def test_settings_dialog(web_ui):
     assert web_ui.theme.name == "dark-green"
     assert web_ui.app_profile.theme == "dark-green"
 
-    # keybindings
+    # keybindings (the text depends on the OS, e.g. "Control+Option+K" on macOS)
+    ctrl_alt_k = KeyBinding.from_str("Ctrl+Alt+K")
     edit = dialog.panel("Keybindings")
     edit.select_command("open-file")
     assert edit.selected_command_id() == "open-file"
-    edit.record("Ctrl+Alt+K")
+    edit.record(ctrl_alt_k.to_text())
     edit.apply_pending()
     kbd = web_ui.model_app.keybindings.get_keybinding("open-file")
-    assert kbd.keybinding.to_text() == "Ctrl+Alt+K"
+    assert kbd.keybinding == ctrl_alt_k
     assert web_ui.app_profile.keybinding_overrides
+    # the browser reports the physical modifiers on any OS
     assert "Ctrl+Alt+KeyK" in web_ui._backend_main_window._menubar._props["keymap"]
     edit.restore_default()
     assert not web_ui.app_profile.keybinding_overrides
     kbd = web_ui.model_app.keybindings.get_keybinding("open-file")
-    assert kbd.keybinding.to_text() != "Ctrl+Alt+K"
+    assert kbd.keybinding != ctrl_alt_k
 
     # plugin configurations
     configs = dialog.panel("Configurations")
@@ -1739,13 +1742,24 @@ def test_settings_dialog(web_ui):
 
 
 def test_js_key_to_keybinding():
+    from app_model.types import KeyBinding
+
     from himena.web.settings._keybind_edit import js_key_to_keybinding
 
-    assert js_key_to_keybinding("KeyK", ctrl=True) == "Ctrl+K"
-    assert js_key_to_keybinding("Digit1", shift=True, alt=True) == "Shift+Alt+1"
-    assert js_key_to_keybinding("ArrowUp") == "Up"
+    def as_text(key: str) -> str:
+        # the text depends on the OS, e.g. "Control+K" on macOS
+        return KeyBinding.from_str(key).to_text()
+
+    assert js_key_to_keybinding("KeyK", ctrl=True) == as_text("Ctrl+K")
+    assert js_key_to_keybinding("Digit1", shift=True, alt=True) == as_text(
+        "Shift+Alt+1"
+    )
+    assert js_key_to_keybinding("ArrowUp") == as_text("Up")
     assert js_key_to_keybinding("F5") == "F5"
     assert js_key_to_keybinding("NoSuchKey") is None
+    # the text is parsed back to the same keybinding on any OS
+    text = js_key_to_keybinding("KeyK", ctrl=True, alt=True, meta=True)
+    assert KeyBinding.from_str(text) == KeyBinding.from_str("Ctrl+Alt+Meta+K")
 
 
 def test_excel_edit(web_ui):
