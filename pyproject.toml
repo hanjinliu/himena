@@ -57,6 +57,7 @@ recommended = [
   "pyqt6",
   "himena[all]",
 ]
+
 all = [
   "IPython",
   "qtconsole",
@@ -64,6 +65,7 @@ all = [
   "scipy",
   "matplotlib>=3.8.2",
 ]
+
 testing = [
   "pytest",
   "pytest-qt",
@@ -91,6 +93,12 @@ docs = [
   "mkdocs-gen-files",
   "griffe-fieldz",
   "himena[recommended]"
+]
+
+dev = [
+  "himena[testing]",
+  "himena[docs]",
+  "qtreload>=0.2.3",
 ]
 
 [tool.hatch.version]
@@ -230,5 +238,6 @@ exclude = ["**/tests/*.py"]
 "Dock Widget: Command History" = "himena_builtins.widget_impl.history"
 "Dock Widget: Favorite Commands" = "himena_builtins.widget_impl.favorites"
 "Dock Widget: Full Workflow" = "himena_builtins.widget_impl.full_workflow"
+"Dock Widget: Hot Reload" = "himena_builtins.qt.reload"
 
 "Debug" = "himena_builtins.debug"
