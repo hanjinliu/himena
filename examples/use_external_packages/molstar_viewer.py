@@ -52,7 +52,7 @@ def read_pdb(path: Path) -> WidgetDataModel:
 
 @read_pdb.define_matcher
 def _(path: Path):
-    if path.suffix in ".pdb":
+    if path.suffix == ".pdb":
         return PDB
     return None
 
