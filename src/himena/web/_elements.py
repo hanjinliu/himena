@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Literal, get_args
 
 from nicegui.element import Element
 from nicegui.events import GenericEventArguments
+
+# State of a chord reported by the menubar: waiting for the next key, the keys are not
+# a keybinding, or the chord is cancelled.
+ChordState = Literal["pending", "unmatched", "cancelled"]
+_CHORD_STATES: frozenset[str] = frozenset(get_args(ChordState))
 
 
 def _set_prop(element: Element, name: str, value: Any) -> None:
@@ -43,7 +48,24 @@ class MenuBar(Element, component="components/menubar.js", dependencies=[_MENULIS
         self.on("command", lambda e: callback(int(e.args)))
 
     def on_shortcut(self, callback: Callable[[str], Any]) -> None:
+        """Connect a callback of the keys of a keymap entry (e.g. "Ctrl+KeyO")."""
         self.on("shortcut", lambda e: callback(str(e.args)))
+
+    def on_chord(self, callback: Callable[[str, ChordState], Any]) -> None:
+        """Connect a callback of the keys and the state of a chord.
+
+        The state is "pending" (waiting for the next key), "unmatched" (the keys are not
+        a keybinding) or "cancelled". Events of any other state are ignored.
+        """
+
+        def _on_chord(e: GenericEventArguments) -> Any:
+            args = e.args if isinstance(e.args, dict) else {}
+            state = args.get("state")
+            if state not in _CHORD_STATES:
+                return None
+            return callback(str(args.get("keys", "")), state)
+
+        self.on("chord", _on_chord)
 
 
 class ToolBar(Element, component="components/toolbar.js"):

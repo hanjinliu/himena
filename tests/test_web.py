@@ -327,7 +327,67 @@ def test_keybinding_to_js():
     assert keybinding_to_js(KeyBinding.from_str("Ctrl+Shift+S")) == "Ctrl+Shift+KeyS"
     assert keybinding_to_js(KeyBinding.from_str("Ctrl+,")) == "Ctrl+Comma"
     assert keybinding_to_js(KeyBinding.from_str("F11")) == "F11"
-    assert keybinding_to_js(KeyBinding.from_str("Ctrl+K Ctrl+O")) is None
+    # chords
+    chord = KeyBinding.from_str("Ctrl+K Ctrl+O")
+    assert keybinding_to_js(chord) == "Ctrl+KeyK Ctrl+KeyO"
+    assert keybinding_to_js(KeyBinding.from_str("Ctrl+K F2")) == "Ctrl+KeyK F2"
+    assert keybinding_to_js(KeyBinding.from_str("Ctrl+K, Ctrl+O")) is None  # no key
+
+
+def test_js_key_text():
+    from himena.web._menus import js_key_text
+
+    # the same text as the shortcuts in the menus
+    assert js_key_text("Ctrl+KeyO") == "Ctrl+O"
+    assert js_key_text("Ctrl+KeyK Ctrl+Shift+ArrowDown") == "Ctrl+K Ctrl+Shift+Down"
+    assert js_key_text("Meta+KeyK Digit1") == "Meta+K 1"
+    # unsupported keys are shown as they are
+    assert js_key_text("Ctrl+KeyK NoSuchKey") == "Ctrl+K NoSuchKey"
+    assert js_key_text("Super+KeyK") == "Super+KeyK"
+
+
+def test_chord_shortcuts(web_ui):
+    import asyncio
+
+    from himena.web._menus import keybinding_to_js
+
+    backend = web_ui._backend_main_window
+    keymap = backend._menubar._props["keymap"]
+    kbd = web_ui.model_app.keybindings.get_keybinding("duplicate-window")
+    chord = keybinding_to_js(kbd.keybinding)
+    # e.g. "Ctrl+KeyK Ctrl+Shift+KeyD" ("Meta" instead of "Ctrl" on macOS)
+    assert chord is not None and len(chord.split(" ")) == 2
+    assert chord in keymap
+    first = chord.split(" ")[0]
+    assert first not in keymap  # the first key only starts the chord
+
+    web_ui.add_object("a", type=StandardType.TEXT, title="a")
+    assert len(web_ui.tabs.current()) == 1
+
+    # the status bar shows the pending chord, and is cleared when the chord is done
+    backend._on_chord(first, "pending")
+    assert "was pressed" in backend._status_label.text
+    assert str(kbd.keybinding.parts[0]) in backend._status_label.text
+    asyncio.run(backend._on_shortcut(chord))
+    assert "was pressed" not in backend._status_label.text
+    assert len(web_ui.tabs.current()) == 2
+
+    # the keys that are not a keybinding
+    backend._on_chord(first, "pending")
+    backend._on_chord(f"{first} KeyZ", "unmatched")
+    assert "is not a command" in backend._status_label.text
+    assert "Z)" in backend._status_label.text
+
+    # cancelled chord
+    backend._on_chord(first, "pending")
+    backend._on_chord(first, "cancelled")
+    assert backend._status_label.text == ""
+
+    # the tip shown after the chord started is not cleared
+    backend._on_chord(first, "pending")
+    backend._set_status_tip_impl("other tip", 0.0)
+    backend._on_chord(first, "cancelled")
+    assert backend._status_label.text == "other tip"
 
 
 def test_cli_web_flags():
@@ -1925,6 +1985,55 @@ def test_js_key_to_keybinding():
     # the text is parsed back to the same keybinding on any OS
     text = js_key_to_keybinding("KeyK", ctrl=True, alt=True, meta=True)
     assert KeyBinding.from_str(text) == KeyBinding.from_str("Ctrl+Alt+Meta+K")
+
+
+def test_record_chord_keybinding(web_ui):
+    from types import SimpleNamespace
+
+    from app_model.types import KeyBinding
+
+    from himena.web.settings import show_settings_dialog
+    from himena.web.settings._keybind_edit import CHORD_INTERVAL_MS
+
+    def as_text(key: str) -> str:
+        # the text depends on the OS, e.g. "Control+K" on macOS
+        return KeyBinding.from_str(key).to_text()
+
+    edit = show_settings_dialog(web_ui).panel("Keybindings")
+    edit.select_command("open-file")
+
+    def press(code: str, time: float, **mods):
+        edit._on_key(SimpleNamespace(args={"code": code, "time": time, **mods}))
+
+    # the second keys pressed soon after the first make a chord
+    press("KeyK", 1000.0, ctrl=True)
+    assert edit._pending == as_text("Ctrl+K")
+    press("ControlLeft", 1500.0, ctrl=True)
+    assert edit._recorder.value == as_text("Ctrl+K") + " Ctrl+"
+    press("KeyO", 1500.0 + CHORD_INTERVAL_MS - 1, ctrl=True)
+    chord = as_text("Ctrl+K Ctrl+O")
+    assert edit._pending == chord
+    assert edit._recorder.value == chord
+    # chords have at most two parts
+    press("KeyP", 2500.0, ctrl=True)
+    assert edit._pending == as_text("Ctrl+P")
+    # a key pressed later starts a new keybinding
+    press("KeyQ", 2500.0 + CHORD_INTERVAL_MS + 1, ctrl=True)
+    assert edit._pending == as_text("Ctrl+Q")
+    # no time (older frontend) does not make a chord
+    press("KeyR", None, ctrl=True)  # type: ignore
+    assert edit._pending == as_text("Ctrl+R")
+
+    press("KeyK", 10000.0, ctrl=True)
+    press("F2", 10100.0)
+    edit.apply_pending()
+    kbd = web_ui.model_app.keybindings.get_keybinding("open-file")
+    assert kbd.keybinding == KeyBinding.from_str("Ctrl+K F2")
+    assert web_ui.app_profile.keybinding_overrides[-1].key == as_text("Ctrl+K F2")
+    keymap = web_ui._backend_main_window._menubar._props["keymap"]
+    assert "Ctrl+KeyK F2" in keymap
+    edit.restore_default()
+    assert "Ctrl+KeyK F2" not in web_ui._backend_main_window._menubar._props["keymap"]
 
 
 def test_excel_edit(web_ui):

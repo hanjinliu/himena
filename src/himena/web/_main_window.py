@@ -46,6 +46,7 @@ from himena.web._dialogs import (
 )
 from himena.web._drag import DragManager, DragSource, set_drop_handler
 from himena.web._elements import (
+    ChordState,
     CommandPalette,
     MenuBar,
     SizeObserver,
@@ -58,7 +59,7 @@ from himena.web._elements import (
 from himena.web._file_dialog import exec_file_dialog
 from himena.web._parametric import WebParametricWidget
 from himena.web.magicgui import _app as _mgui_app
-from himena.web._menus import MenuTree, keymap_for_app, _safe_eval
+from himena.web._menus import MenuTree, js_key_text, keymap_for_app, _safe_eval
 from himena.web.registry import list_widget_class
 
 if TYPE_CHECKING:
@@ -252,6 +253,8 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._controls: dict[int, Element] = {}
         self._clipboard = ClipboardDataModel()
         self._status_token = 0
+        # status token of the tip of the pending chord (-1 if not shown)
+        self._chord_status_token = -1
         self._menu_tree = MenuTree(app)
         self._toolbar_tree = MenuTree(app)
         self._corner_tree = MenuTree(app)
@@ -308,6 +311,7 @@ class WebMainWindow(BackendMainWindow[Element]):
 
         self._menubar.on_command(self._on_menubar_command)
         self._menubar.on_shortcut(self._on_shortcut)
+        self._menubar.on_chord(self._on_chord)
         self._toolbar.on_command(self._on_toolbar_command)
         self._corner_toolbar.on_command(self._on_corner_command)
         self._startup_page.on_command(self._on_startup_command)
@@ -422,6 +426,8 @@ class WebMainWindow(BackendMainWindow[Element]):
             await self._exec_command(command_id)
 
     async def _on_shortcut(self, key: str):
+        """Run the command of the keys (e.g. "Ctrl+KeyO" or "Ctrl+KeyK Ctrl+KeyO")."""
+        self._clear_chord_status()
         ctx = self._context_dict()
         for command_id, when in self._keymap.get(key, []):
             if when is not None and not _safe_eval(when, ctx):
@@ -434,6 +440,27 @@ class WebMainWindow(BackendMainWindow[Element]):
             ):
                 continue
             return await self._exec_command(command_id)
+
+    def _on_chord(self, keys: str, state: ChordState) -> None:
+        """Show the state of the chord being typed (e.g. "Ctrl+KeyK") in the status bar."""
+        self._clear_chord_status()
+        if state == "pending":
+            self._set_status_tip_impl(
+                f"({js_key_text(keys)}) was pressed. Waiting for the next key of the "
+                "chord ...",
+                0.0,
+            )
+            self._chord_status_token = self._status_token
+        elif state == "unmatched":
+            self._set_status_tip_impl(
+                f"The key combination ({js_key_text(keys)}) is not a command.", 3.0
+            )
+
+    def _clear_chord_status(self) -> None:
+        """Clear the tip of the pending chord, unless another tip replaced it."""
+        if self._chord_status_token == self._status_token:
+            self._status_label.text = ""
+        self._chord_status_token = -1
 
     async def _exec_command(self, command_id: str) -> None:
         # Run in a worker so that the command can wait for dialogs (see `_modal`).
