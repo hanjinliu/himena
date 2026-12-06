@@ -108,6 +108,10 @@ def _is_single_window_mode(ui: "MainWindow") -> bool:
     return False
 
 
+def _get_backend(ui: "MainWindow") -> str:
+    return ui._backend_main_window.__himena_app_backend__
+
+
 def _get_user_context(ui: "MainWindow") -> dict | None:
     if area := ui.tabs.current():
         if win := area.current():
@@ -192,6 +196,11 @@ class AppContext(ContextNamespace["MainWindow"]):
         False,
         "if the current window is a single-window tab",
         _is_single_window_mode,
+    )
+    backend = ContextKey(
+        None,
+        "backend in use",
+        _get_backend,
     )
     user_context = ContextKey(
         None,

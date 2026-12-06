@@ -48,6 +48,8 @@ class MainWindowMock(MainWindow["MockBackend"]):
 
 
 class MockBackend(BackendMainWindow):
+    __himena_app_backend__ = "mock"
+
     def __init__(self):
         self._tabs: list[MockTab] = []
         self._dock_widgets: list[MockDockWidget] = []

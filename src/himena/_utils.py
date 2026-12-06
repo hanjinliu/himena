@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 import timeit
-from typing import Callable, Any, TypeVar, get_origin
+from typing import Callable, Any, TypeVar, get_origin, TYPE_CHECKING
 import inspect
 from functools import wraps
 import warnings
@@ -26,6 +26,9 @@ from himena.workflow import (
     WindowParameter,
 )
 from himena.workflow import Workflow
+
+if TYPE_CHECKING:
+    from himena.widgets._backend import BackendMainWindow
 
 _F = TypeVar("_F", bound=Callable)
 
@@ -307,12 +310,12 @@ def doc_to_whats_this(doc: str):
     return doc_dedent
 
 
-def is_web_backend(backend_main_window) -> bool:
+def is_web_backend(backend_main_window: BackendMainWindow) -> bool:
     """True if the backend main window is the web (NiceGUI) backend."""
-    return type(backend_main_window).__module__.startswith("himena.web")
+    return backend_main_window.__himena_app_backend__ == "web"
 
 
-def raise_if_web_backend(backend_main_window, feature: str) -> None:
+def raise_if_web_backend(backend_main_window: BackendMainWindow, feature: str) -> None:
     """Raise NotImplementedError if the backend main window is the web backend.
 
     Some features are still implemented only with Qt. Creating a Qt widget without a
