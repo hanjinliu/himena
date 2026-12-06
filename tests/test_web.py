@@ -1498,8 +1498,8 @@ def test_url_view(web_ui):
     backend = web_ui._backend_main_window
     file_menu = backend._menubar._props["menus"][0]
     new_menu = next(c for c in file_menu["children"] if c.get("title") == "New ...")
-    assert "Open URL ..." in [c.get("title") for c in new_menu["children"]]
     action = AppActionRegistry.instance()._actions["builtins:open-url"]
+    assert action.title in [c.get("title") for c in new_menu["children"]]
     assert action.enablement.eval({"backend": "web"})
     assert not action.enablement.eval({"backend": "qt"})
 

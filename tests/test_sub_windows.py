@@ -505,10 +505,14 @@ def test_open_and_save_files(himena_ui: MainWindow, tmpdir, sample_dir: Path):
         type="dataframe.plot",
     )
 
+    # the notebook is opened in its own tab, and is reopened in a new tab
+    assert himena_ui.tabs[0].is_single_window
     del himena_ui.tabs[0][0]
     himena_ui.exec_action("open-last-closed-window")
-    assert himena_ui.tabs[0][-1].model_type() == StandardType.IPYNB
-    assert isinstance(himena_ui.tabs[0][-1].to_model().workflow.last(), LocalReaderMethod)
+    reopened = himena_ui.tabs[-1][-1]
+    assert himena_ui.tabs[-1].is_single_window
+    assert reopened.model_type() == StandardType.IPYNB
+    assert isinstance(reopened.to_model().workflow.last(), LocalReaderMethod)
 
     image_value = np.arange(5 * 20 * 15 * 3, dtype=np.uint8).reshape(5, 20, 15, 3)
     himena_ui.add_object(image_value, type=StandardType.IMAGE)
