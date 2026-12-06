@@ -111,8 +111,12 @@ class MainWindow(Generic[_W]):
         self._ctx_keys = AppContext(create_context(self, max_depth=0))
         self._tab_list.changed.connect(backend._update_context)
         self._dock_widget_list = DockWidgetList(backend)
-        self._recent_manager = RecentFileManager.default(app)
-        self._recent_session_manager = RecentSessionManager.default(app)
+        self._recent_manager = RecentFileManager.default(
+            app, backend._call_in_gui_thread
+        )
+        self._recent_session_manager = RecentSessionManager.default(
+            app, backend._call_in_gui_thread
+        )
         if "." not in app.name:
             # likely a mock instance
             set_current_instance(app.name, self)

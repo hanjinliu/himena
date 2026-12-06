@@ -49,6 +49,7 @@ from himena.web._elements import (
     CommandPalette,
     MenuBar,
     SizeObserver,
+    StartupPage,
     SubWindowFrame,
     TabArea,
     TabBar,
@@ -254,6 +255,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._menu_tree = MenuTree(app)
         self._toolbar_tree = MenuTree(app)
         self._corner_tree = MenuTree(app)
+        self._startup_tree = MenuTree(app)
         # popup menus of the sub-window buttons (only one is open at a time)
         self._popup_tree = MenuTree(app)
         self._popup_id = 0
@@ -308,6 +310,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._menubar.on_shortcut(self._on_shortcut)
         self._toolbar.on_command(self._on_toolbar_command)
         self._corner_toolbar.on_command(self._on_corner_command)
+        self._startup_page.on_command(self._on_startup_command)
         self._command_palette.on("execute", lambda e: self._on_palette_closed(e.args))
         self._command_palette.on("hidden", lambda: self._on_palette_closed(None))
         self._tabbar.on("select", lambda e: self._on_tab_selected(int(e.args)))
@@ -343,12 +346,13 @@ class WebMainWindow(BackendMainWindow[Element]):
     def _build_center(self):
         with ui.element("div").classes("himena-center"):
             self._tabbar = TabBar()
+            # same as the Qt backend, the tab bar is hidden while no tab is opened
+            self._tabbar.set_visibility(False)
             with ui.element("div").classes("himena-tab-stack") as stack:
                 self._tab_stack = stack
-                with ui.element("div").classes("himena-empty-hint") as hint:
-                    ui.label("No tab is opened.")
-                    ui.label("Click '+' to add a tab, or use the File > New menu.")
-                self._no_tab_hint = hint
+                self._startup_page = StartupPage(
+                    "himena", f"Profile: {self._model_app.name}"
+                )
 
     def _enter_staging_for_non_task_context(self):
         """Make the staging area the default slot outside of NiceGUI tasks."""
@@ -387,11 +391,13 @@ class WebMainWindow(BackendMainWindow[Element]):
             self._toolbar_tree,
             self._corner_tree,
             self._popup_tree,
+            self._startup_tree,
         ):
             tree.refresh_shortcuts()
         self._menubar.set_menus(self._menu_tree.build_menubar(_menubar_roots(self)))
         self._toolbar.set_items(self._toolbar_tree.build_flat(MenuId.TOOLBAR))
         self._corner_toolbar.set_items(self._corner_tree.build_flat(MenuId.CORNER))
+        self._startup_page.set_sections(self._startup_tree.build_startup())
         self._keymap = keymap_for_app(self._model_app)
         self._menubar.set_keymap(sorted(self._keymap.keys()))
         self._update_context()
@@ -409,6 +415,10 @@ class WebMainWindow(BackendMainWindow[Element]):
 
     async def _on_corner_command(self, key: int):
         if command_id := self._corner_tree.command_id(key):
+            await self._exec_command(command_id)
+
+    async def _on_startup_command(self, key: int):
+        if command_id := self._startup_tree.command_id(key):
             await self._exec_command(command_id)
 
     async def _on_shortcut(self, key: str):
@@ -459,6 +469,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._menubar.set_state(self._menu_tree.evaluate(ctx))
         self._toolbar.set_state(self._toolbar_tree.evaluate(ctx))
         self._corner_toolbar.set_state(self._corner_tree.evaluate(ctx))
+        self._startup_page.set_state(self._startup_tree.evaluate(ctx))
 
     def _rebuild_for_runtime(self, new_menus: list[str]) -> None:
         self._call_in_gui_thread(self._rebuild_menus)
@@ -550,7 +561,7 @@ class WebMainWindow(BackendMainWindow[Element]):
                     ui.label("No window in this tab.")
         area.set_visibility(False)
         self._tabs.append(_WebTab(title, area, hint, key))
-        self._no_tab_hint.set_visibility(False)
+        self._set_startup_page_visible(False)
         self._refresh_tabbar()
 
     def _current_tab_index(self) -> int | None:
@@ -600,13 +611,19 @@ class WebMainWindow(BackendMainWindow[Element]):
                 self._current_tab -= 1
         if not self._tabs:
             self._current_tab = None
-            self._no_tab_hint.set_visibility(True)
+            self._set_startup_page_visible(True)
             self._refresh_tabbar()
             self._update_control_widget(None)
+            self._try_show_default_status_tip()
             return
         current = self._current_tab
         self._current_tab = None  # force updating
         self._set_current_tab_index(max(current, 0))
+
+    def _set_startup_page_visible(self, visible: bool) -> None:
+        """Show the startup page instead of the tabs (when no tab is opened)."""
+        self._startup_page.set_visibility(visible)
+        self._tabbar.set_visibility(not visible)
 
     def _mark_tab_as_single_window_mode(self, i_tab: int) -> None:
         tab = self._tabs[i_tab]

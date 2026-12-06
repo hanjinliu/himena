@@ -2193,3 +2193,76 @@ def test_stack_widgets_are_registered():
 
     result = _install_one("himena_builtins.widget_impl.stack", False, "web")
     assert result is not None and result.error is None
+
+
+def test_startup_page(web_ui, tmp_path):
+    import asyncio
+    from himena._open_recent import (
+        RecentFileManager,
+        RecentSessionManager,
+        _title_for_file,
+    )
+
+    backend = web_ui._backend_main_window
+    page = backend._startup_page
+    tree = backend._startup_tree
+    assert page.visible
+    assert not backend._tabbar.visible
+    sections = page._props["sections"]
+    start_ids = [tree.command_id(item["k"]) for item in sections["start"]]
+    assert {"open-file", "open-folder", "new", "load-session"} <= set(start_ids)
+    others = [tree.command_id(item["k"]) for item in sections["recent_others"]]
+    assert others == ["open-recent"]
+    assert sections["files"] == []
+    assert sections["sessions"] == []
+
+    # tabs replace the startup page
+    web_ui.add_tab("tab")
+    assert not page.visible
+    assert backend._tabbar.visible
+    del web_ui.tabs[0]
+    assert page.visible
+    assert not backend._tabbar.visible
+
+    # the recent files and sessions are updated in the session
+    file_a = tmp_path / "a.txt"
+    file_a.write_text("abc")
+    file_b = tmp_path / "b.txt"
+    file_b.write_text("b")
+    app = web_ui.model_app
+    id_a = RecentFileManager.default(app).id_title_for_file(file_a)[0]
+    id_b = RecentFileManager.default(app).id_title_for_file(file_b)[0]
+    id_ab = RecentFileManager.default(app).id_title_for_file([file_a, file_b])[0]
+    id_session = RecentSessionManager.default(app).id_title_for_file(
+        tmp_path / "s.zip"
+    )[0]
+    web_ui._recent_manager.append_recent_files(
+        [(file_a, None), (file_b, None), ([file_a, file_b], None)]
+    )
+    web_ui._recent_session_manager.append_recent_files([(tmp_path / "s.zip", None)])
+
+    def _recent_ids(name: str) -> list[str]:
+        return [tree.command_id(item["k"]) for item in page._props["sections"][name]]
+
+    assert _recent_ids("files") == [id_ab, id_b, id_a]
+    assert _recent_ids("sessions") == [id_session]
+    files = page._props["sections"]["files"]
+    assert files[2]["name"] == "a.txt"
+    assert files[2]["dir"] == _title_for_file(tmp_path)
+    assert files[2]["tooltip"] == file_a.as_posix()
+    assert files[0]["name"] == "a.txt (+1 more)"
+    assert page._props["sections"]["sessions"][0]["name"] == "s.zip"
+
+    # clicking a recent file opens it, and moves it to the top
+    asyncio.run(backend._on_startup_command(files[2]["k"]))
+    assert len(web_ui.tabs) == 1
+    assert web_ui.tabs[0][0].to_model().value == "abc"
+    assert not page.visible
+    assert _recent_ids("files") == [id_a, id_ab, id_b]
+
+    # the managers of another main window of the same app replace the actions
+    other = RecentFileManager.default(app)
+    other.update_menu()
+    other.append_recent_files([(file_b, None)])
+    assert _recent_ids("files") == [id_b, id_a, id_ab]
+    assert id_b in app._dynamic_command_ids

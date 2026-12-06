@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 from typing import (
+    Any,
     Callable,
     Generic,
     Hashable,
@@ -375,6 +376,9 @@ class BackendMainWindow(Generic[_W]):  # pragma: no cover
     ) -> Callable[[Future], None]:
         """Wrap the callback of the future done event so that it can be run in the main
         thread."""
+
+    def _call_in_gui_thread(self, func: Callable[..., Any], *args) -> None:
+        """Call `func(*args)` in the GUI thread (immediately if already in it)."""
 
     def _set_parametric_widget_busy(self, wrapper: ParametricWindow[_W], busy: bool):
         """Set the parametric widget busy status (disable call button etc)."""

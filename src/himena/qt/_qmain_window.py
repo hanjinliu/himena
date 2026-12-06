@@ -4,7 +4,7 @@ from contextlib import contextmanager, suppress
 import inspect
 from timeit import default_timer as timer
 import logging
-from typing import Callable, Hashable, Literal, TypeVar, TYPE_CHECKING, cast
+from typing import Any, Callable, Hashable, Literal, TypeVar, TYPE_CHECKING, cast
 from pathlib import Path
 import warnings
 import weakref
@@ -939,6 +939,9 @@ class QMainWindow(QModelMainWindow, widgets.BackendMainWindow[QtW.QWidget]):
                 cb(future, **kwargs)
 
         return ensure_main_thread(_func)
+
+    def _call_in_gui_thread(self, func: Callable[..., Any], *args) -> None:
+        ensure_main_thread(func)(*args)
 
     def _set_parametric_widget_busy(
         self,

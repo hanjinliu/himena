@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
+from weakref import WeakKeyDictionary
 from app_model.types import Action
 from logging import getLogger
 import json
@@ -15,6 +17,7 @@ if TYPE_CHECKING:
     from himena._app_model import HimenaApplication
 
     _PathInput = Path | list[Path]
+    _GuiThreadCaller = Callable[[Callable[[], None]], None]
 
 _LOGGER = getLogger(__name__)
 
@@ -26,6 +29,11 @@ class OpenRecentFunction:
         self._file = file
         self._plugin = plugin
         setattr(self, NO_RECORDING_FIELD, True)  # don't record "open" command
+
+    @property
+    def file(self) -> _PathInput:
+        """The file (or list of files) to open."""
+        return self._file
 
     def __call__(self, ui: MainWindow):
         _LOGGER.debug("Calling OpenRecentFunction for %s", self._file)
@@ -39,6 +47,11 @@ class OpenSessionFunction:
     def __init__(self, file: _PathInput):
         self._file = file
 
+    @property
+    def file(self) -> _PathInput:
+        """The session file to load."""
+        return self._file
+
     def __call__(self, ui: MainWindow):
         ui.load_session(self._file)
 
@@ -46,8 +59,19 @@ class OpenSessionFunction:
         return f"Load session {self._file.as_posix()}"
 
 
+@dataclass
+class _RegisteredActions:
+    ids: list[str]
+    dispose: Callable[[], None]
+
+
 class RecentFileManager:
-    _MENU_UPDATED: set[str] = set()
+    # The actions registered for each application. Each main window has its own
+    # manager, so this is shared by the managers of the same application to replace
+    # (not register twice) the actions of the other managers.
+    _REGISTERED: WeakKeyDictionary[HimenaApplication, _RegisteredActions] = (
+        WeakKeyDictionary()
+    )
 
     def __init__(
         self,
@@ -56,9 +80,13 @@ class RecentFileManager:
         dir_name: str = "recent",
         group: str = ActionGroup.RECENT_FILE,
         n_history: int = 60,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
     ):
-        self._disposer = lambda: None
         self._app = app
+        # Files may be read in worker threads, while the menus are built from the
+        # registries in the GUI thread, so the menus are updated in the GUI thread of
+        # the main window that owns this manager.
+        self._call_in_gui_thread = call_in_gui_thread
         self._menu_id = menu_id
         self._dir_name = dir_name
         self._group = group
@@ -66,8 +94,6 @@ class RecentFileManager:
 
     def update_menu(self):
         """Update the menu for the recent file list."""
-        if self._app.name in self._MENU_UPDATED:
-            return
         file_args = self._list_args_for_recent()[::-1]
         if len(file_args) == 0:
             return
@@ -76,20 +102,29 @@ class RecentFileManager:
             self.action_for_file(path, plugin, in_menu=i < num_recent)
             for i, (path, plugin) in enumerate(file_args)
         ]
-        self._disposer()
-        self._disposer = self._app.register_actions(actions)
-        for action in actions:
-            self._app._dynamic_command_ids.add(action.id)
+        menus_changed = self._app.menus.menus_changed
+        # each action emits the signal when registered or disposed; emit it only once
+        with menus_changed.blocked():
+            if old := self._REGISTERED.pop(self._app, None):
+                old.dispose()
+                self._app._dynamic_command_ids.difference_update(old.ids)
+            disposer = self._app.register_actions(actions)
+        ids = [action.id for action in actions]
+        self._REGISTERED[self._app] = _RegisteredActions(ids, disposer)
+        self._app._dynamic_command_ids.update(ids)
         _LOGGER.debug("Recent files updated: %r", [p for p, _ in file_args[:3]])
-        self._app.menus.menus_changed.emit({self._menu_id})
-        self.__class__._MENU_UPDATED.add(self._app.name)
+        menus_changed.emit({self._menu_id, MenuId.RECENT_ALL})
 
     def num_recent_in_menu(self) -> int:
         return get_global_config().num_recent_files_to_show
 
     @classmethod
-    def default(cls, app: HimenaApplication) -> RecentFileManager:
-        return cls(app)
+    def default(
+        cls,
+        app: HimenaApplication,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
+    ) -> RecentFileManager:
+        return cls(app, call_in_gui_thread=call_in_gui_thread)
 
     def _list_args_for_recent(self) -> list[tuple[_PathInput, str | None]]:
         """List the recent files (older first)."""
@@ -150,16 +185,10 @@ class RecentFileManager:
             all_info = all_info[-self._n_history :]
         _path.write_text(json.dumps(all_info, indent=2))
 
-        from himena._utils import qt_application_exists
-
-        if qt_application_exists():
-            # TODO: Don't use Qt!
-            from superqt.utils import ensure_main_thread
-
-            ensure_main_thread(self.update_menu)()
-        else:
-            # the web backend updates menus in its GUI thread on `menus_changed`
+        if self._call_in_gui_thread is None:
             self.update_menu()
+        else:
+            self._call_in_gui_thread(self.update_menu)
 
     def action_for_file(
         self,
@@ -209,15 +238,22 @@ class RecentFileManager:
 
 
 class RecentSessionManager(RecentFileManager):
-    _MENU_UPDATED: set[str] = set()
+    _REGISTERED: WeakKeyDictionary[HimenaApplication, _RegisteredActions] = (
+        WeakKeyDictionary()
+    )
 
     @classmethod
-    def default(cls, app: HimenaApplication) -> RecentSessionManager:
+    def default(
+        cls,
+        app: HimenaApplication,
+        call_in_gui_thread: _GuiThreadCaller | None = None,
+    ) -> RecentSessionManager:
         return cls(
             app,
             dir_name="recent_sessions",
             group=ActionGroup.RECENT_SESSION,
             n_history=20,
+            call_in_gui_thread=call_in_gui_thread,
         )
 
     def num_recent_in_menu(self) -> int:
