@@ -9,7 +9,8 @@ BasicTextFileTypes = frozenset(
      ".pyx", ".c", ".cpp", ".h", ".hpp", ".java", ".js", ".ts", ".html", ".htm", ".css",
      ".scss", ".sass", ".php", ".rb", ".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat",
      ".cmd", ".m", ".vbs", ".vba", ".r", ".rs", ".go", ".svg", ".tex", ".rst", ".ipynb",
-     ".lock", ".cs", ".qss", ".bib", ".ris", ".cfg", ".ini", ".nu", ".lst", ".com"]
+     ".lock", ".cs", ".qss", ".bib", ".ris", ".cfg", ".ini", ".nu", ".lst", ".com",
+     ".url"]
 )  # fmt: skip
 BasicImageFileTypes = frozenset(
     [".png", ".jpg", ".jpeg", "ico", ".icns", ".gif"]
@@ -93,6 +94,7 @@ class StandardType(SimpleNamespace):
     MARKDOWN = "text.markdown"  # markdown text
     JSON = "text.json"  # JSON text
     IPYNB = "text.json.ipynb"  # Jupyter notebook
+    URL = "text.url"  # web URL
 
     # image data
     IMAGE = "array.image"

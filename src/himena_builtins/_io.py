@@ -66,17 +66,22 @@ def default_text_reader(file_path: Path) -> WidgetDataModel:
         typ = StandardType.MARKDOWN
     elif suffix == ".ipynb":
         typ = StandardType.IPYNB
+    elif suffix == ".url":
+        typ = StandardType.URL
     else:
         typ = StandardType.TEXT
     encoding = _infer_encoding(file_path)
     value = file_path.read_text(encoding=encoding)
-    return WidgetDataModel(
+    out = WidgetDataModel(
         value=value,
         type=typ,
         source=file_path,
         extension_default=suffix,
         metadata=TextMeta(encoding=encoding),
     )
+    if typ in (StandardType.URL, StandardType.IPYNB):
+        out = out.use_tab()
+    return out
 
 
 def default_plain_text_reader(file_path: Path) -> WidgetDataModel:
