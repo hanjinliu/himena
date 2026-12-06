@@ -44,11 +44,13 @@ from himena.web._dialogs import (
     exec_string_input_dialog,
     exec_widget_dialog,
 )
+from himena.web._drag import DragManager, DragSource, set_drop_handler
 from himena.web._elements import (
     CommandPalette,
     MenuBar,
     SizeObserver,
     SubWindowFrame,
+    TabArea,
     TabBar,
     ToolBar,
 )
@@ -73,6 +75,7 @@ TITLE_BAR_HEIGHT = 23
 MINIMIZED_WIDTH = 180
 _DEFAULT_AREA_SIZE = (800, 600)
 _DEFAULT_PANEL_SIZE = {"left": 280, "right": 360, "top": 200, "bottom": 240}
+_DRAG_WINDOW_TIP = "`Ctrl+LeftButton` or `MiddleButton` to drag the window"
 _DIALOG_OUTSIDE_COMMAND_MESSAGE = (
     "In the web backend, dialogs that wait for the user can only be opened from "
     "commands (menus, toolbar buttons and keyboard shortcuts) and the callbacks of "
@@ -99,7 +102,7 @@ class _WebSubWindow:
 class _WebTab:
     """Backend state of a tab."""
 
-    def __init__(self, title: str, area: SizeObserver, hint: Element, key: int):
+    def __init__(self, title: str, area: TabArea, hint: Element, key: int):
         self.title = title
         self.area = area
         self.hint = hint
@@ -259,6 +262,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         self._keymap = keymap_for_app(app)
         self._is_closed = False
         self._last_dialog_widget: Element | None = None
+        self._drag_manager = DragManager(self)
         # magicgui widgets are created with the NiceGUI backend while this is open
         _mgui_app.activate()
         with self._client:
@@ -378,6 +382,13 @@ class WebMainWindow(BackendMainWindow[Element]):
     # ------------------------------------------------------------------------------
 
     def _rebuild_menus(self):
+        for tree in (
+            self._menu_tree,
+            self._toolbar_tree,
+            self._corner_tree,
+            self._popup_tree,
+        ):
+            tree.refresh_shortcuts()
         self._menubar.set_menus(self._menu_tree.build_menubar(_menubar_roots(self)))
         self._toolbar.set_items(self._toolbar_tree.build_flat(MenuId.TOOLBAR))
         self._corner_toolbar.set_items(self._corner_tree.build_flat(MenuId.CORNER))
@@ -505,6 +516,7 @@ class WebMainWindow(BackendMainWindow[Element]):
             return
         self._is_closed = True
         self._model_app.menus.menus_changed.disconnect(self._on_menus_changed)
+        self._drag_manager.unregister()
         self._exit_staging_for_non_task_context()
         _mgui_app.deactivate()
         _release_page_path(self._path)
@@ -532,7 +544,7 @@ class WebMainWindow(BackendMainWindow[Element]):
         key = self._next_tab_key
         self._next_tab_key += 1
         with self._client, self._tab_stack:
-            area = SizeObserver(self._on_area_resized).classes("himena-tab-area")
+            area = TabArea(self._on_area_resized).classes("himena-tab-area")
             with area:
                 with ui.element("div").classes("himena-empty-hint") as hint:
                     ui.label("No window in this tab.")
@@ -681,6 +693,14 @@ class WebMainWindow(BackendMainWindow[Element]):
         frame.on("rename", lambda e: self._on_window_rename_requested(backend, e.args))
         frame.on("popup", lambda e: self._on_window_popup_requested(backend, e.args))
         frame.on("popupcommand", lambda e: self._on_popup_command(*e.args))
+        frame.on("dragstart", lambda: self._on_window_drag_started(backend))
+        frame.on("dragdrop", lambda e: self._drag_manager.drop(e.args))
+        frame.on("hover", lambda: self._on_title_bar_hovered(backend))
+        set_drop_handler(
+            frame,
+            partial(self._window_accepts_drop, backend),
+            partial(self._drop_to_window, backend),
+        )
         frame.set_model_menu_visible(_model_type_of(wrapper) is not None)
 
     def _on_window_activate_requested(self, sub: _WebSubWindow):
@@ -713,6 +733,29 @@ class WebMainWindow(BackendMainWindow[Element]):
         if wrapper.is_alive:
             with self._in_staging():
                 wrapper._close_me(self._himena_main_window, confirm=False)
+
+    def _on_window_drag_started(self, sub: _WebSubWindow):
+        if (wrapper := sub.wrapper()) is not None and wrapper.is_alive:
+            self._drag_manager.start(DragSource.from_window(wrapper))
+
+    def _on_title_bar_hovered(self, sub: _WebSubWindow):
+        if not sub.tab.single_window and self._drag_manager.source is None:
+            self._set_status_tip_impl(_DRAG_WINDOW_TIP, 3.0)
+
+    def _window_accepts_drop(self, sub: _WebSubWindow, source: DragSource) -> bool:
+        wrapper = sub.wrapper()
+        if wrapper is None or not wrapper.is_alive or wrapper is source.window:
+            return False
+        if source.model is None:
+            return False
+        return wrapper._is_drop_accepted(source.model)
+
+    def _drop_to_window(self, sub: _WebSubWindow, source: DragSource) -> None:
+        if (wrapper := sub.wrapper()) is None or source.model is None:
+            return
+        # the source window is closed if needed only when the window itself is dropped
+        src_window = source.window if source.is_window else None
+        wrapper._process_drop_event(source.model, src_window)
 
     def _on_window_rename_requested(self, sub: _WebSubWindow, title: str):
         if wrapper := sub.wrapper():

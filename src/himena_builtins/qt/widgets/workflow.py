@@ -1,44 +1,32 @@
 from __future__ import annotations
 
 from uuid import UUID
-from datetime import timedelta
-from functools import singledispatch
 
 from cmap import Color
 from qtpy import QtWidgets as QtW, QtGui
 from magicgui.widgets import request_values
 from himena import workflow as _wf
 from himena.consts import StandardType
-from himena.plugins import validate_protocol, get_global_config
+from himena.plugins import validate_protocol
 from himena.qt._utils import get_main_window
 from himena.qt._qflowchart import QFlowChartWidget, BaseNodeItem
 from himena.widgets import current_instance, MainWindow
 from himena.style import Theme
 from himena.types import WidgetDataModel
 from himena.workflow._graph import _make_mock_main_window
+from himena_builtins._workflow_utils import describe_step, step_color
 
 
 class WorkflowNodeItem(BaseNodeItem):
     def __init__(self, step: _wf.WorkflowStep, main: MainWindow):
         self._item = _step_to_item(step, main)
-        _add_common_child(self._item, step)
         self._step = step
 
     def text(self) -> str:
         return self._item.text(0)
 
     def color(self) -> Color:
-        if self._step.process_output:
-            return Color("#A3F020")
-        if (
-            isinstance(self._step, _wf.CommandExecution)
-            and self._step.execution_time <= 0
-        ):
-            # parametric window
-            return Color("#FFA2A2")
-        if isinstance(self._step, _wf.UserInput):
-            return Color("#F082F0")
-        return Color("#A2A3F0")
+        return Color(step_color(self._step))
 
     def tooltip(self) -> str:
         return self._item.toolTip(0)
@@ -233,111 +221,11 @@ class QWorkflowView(QWorkflowViewBase):
         return menu
 
 
-@singledispatch
 def _step_to_item(step: _wf.WorkflowStep, main: MainWindow) -> QtW.QTreeWidgetItem:
-    raise ValueError(f"Unknown workflow node type {type(step)}")
-
-
-@_step_to_item.register
-def _(step: _wf.LocalReaderMethod, main: MainWindow) -> QtW.QTreeWidgetItem:
-    item = QtW.QTreeWidgetItem([f"[Local File]\ntype={step.output_model_type!r}"])
-    if isinstance(step.path, list):
-        for i, path in enumerate(step.path):
-            item.addChild(QtW.QTreeWidgetItem([f"({i}) {path.as_posix()}"]))
-    else:
-        item.addChild(QtW.QTreeWidgetItem([f"{step.path.as_posix()}"]))
-    item.addChild(QtW.QTreeWidgetItem([f"plugin = {step.plugin!r}"]))
-    item.setToolTip(0, str(step.path))
-    return item
-
-
-@_step_to_item.register
-def _(step: _wf.RemoteReaderMethod, main: MainWindow) -> QtW.QTreeWidgetItem:
-    item = QtW.QTreeWidgetItem([f"[Remote File]\ntype={step.output_model_type!r}"])
-    item.addChild(QtW.QTreeWidgetItem([f"{step.to_str()}"]))
-    item.addChild(QtW.QTreeWidgetItem([f"plugin = {step.plugin!r}"]))
-    item.setToolTip(0, str(step.path))
-    return item
-
-
-@_step_to_item.register
-def _(step: _wf.UserModification, main: MainWindow) -> QtW.QTreeWidgetItem:
-    item = QtW.QTreeWidgetItem(["[User Modification]"])
-    return item
-
-
-@_step_to_item.register
-def _(step: _wf.UserInput, main: MainWindow) -> QtW.QTreeWidgetItem:
-    if step.how == "file":
-        text = "File Input"
-    elif step.how == "model":
-        text = "Model Input"
-    else:
-        text = "User Input"
-    item = QtW.QTreeWidgetItem([f"[{text}]"])
-    item.addChild(QtW.QTreeWidgetItem([f"label = {step.label!r}"]))
-    item.addChild(QtW.QTreeWidgetItem([f"doc = {step.doc!r}"]))
-    item.setToolTip(0, f"{text}\nlabel = {step.label}\ndoc = {step.doc}")
-    return item
-
-
-@_step_to_item.register
-def _(step: _wf.CommandExecution, main: MainWindow) -> QtW.QTreeWidgetItem:
-    if action := main.model_app.registered_actions.get(step.command_id, None):
-        title = action.title
-    else:
-        title = step.command_id
-    item = QtW.QTreeWidgetItem([f"[Command]\n{title}"])
-    item.setToolTip(0, step.command_id)
-    item.addChild(QtW.QTreeWidgetItem([f"command_id = {step.command_id!r}"]))
-    for param in step.parameters or []:
-        if isinstance(param, _wf.UserParameter):
-            child = QtW.QTreeWidgetItem([f"(parameter) {param.name} = {param.value!r}"])
-        elif isinstance(param, _wf.ModelParameter):
-            child = QtW.QTreeWidgetItem(
-                [f"(parameter) {param.name} = <data model, type={param.model_type!r}>"]
-            )
-        elif isinstance(param, _wf.WindowParameter):
-            child = QtW.QTreeWidgetItem(
-                [f"(parameter) {param.name} = <window, type={param.model_type!r}>"]
-            )
-        elif isinstance(param, _wf.ListOfModelParameter):
-            short_desc = "<subwindows>" if param.is_window else "<models>"
-            child = QtW.QTreeWidgetItem([f"(parameter) {param.name} = {short_desc}"])
-        else:
-            raise ValueError(f"Unknown parameter type {type(param)}")
-        item.addChild(child)
-    for ctx in step.contexts:
-        if isinstance(ctx, _wf.ModelParameter):
-            child = QtW.QTreeWidgetItem(
-                [f"(context) <data model, type={ctx.model_type!r}>"]
-            )
-        elif isinstance(ctx, _wf.WindowParameter):
-            child = QtW.QTreeWidgetItem(
-                [f"(context) <window, type={ctx.model_type!r}>"]
-            )
-        else:
-            raise ValueError(f"Unknown context type {type(ctx)}")
-        item.addChild(child)
-    if (dt := step.execution_time) > 0.0:
-        item.addChild(
-            QtW.QTreeWidgetItem([f"execution_time = {timedelta(seconds=dt)}"])
-        )
-    return item
-
-
-@_step_to_item.register
-def _(step: _wf.ProgrammaticMethod, main: MainWindow) -> QtW.QTreeWidgetItem:
-    item = QtW.QTreeWidgetItem(
-        [f"[Programmatic Method]\ntype={step.output_model_type!r}"]
-    )
-    return item
-
-
-def _add_common_child(item: QtW.QTreeWidgetItem, step: _wf.WorkflowStep):
-    try:
-        dt = format(step.datetime, get_global_config().datetime_format)
-    except Exception:
-        dt = format(step.datetime, "%Y-%m-%d %H:%M:%S")
-    item.addChild(QtW.QTreeWidgetItem([f"datetime = {dt}"]))
+    desc = describe_step(step, main)
+    item = QtW.QTreeWidgetItem([desc.text])
+    for line in desc.lines:
+        item.addChild(QtW.QTreeWidgetItem([line]))
+    if desc.tooltip:
+        item.setToolTip(0, desc.tooltip)
     return item

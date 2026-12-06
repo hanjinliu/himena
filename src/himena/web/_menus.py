@@ -53,6 +53,10 @@ class MenuTree:
         self._n_separators = 0
         self._shortcuts = _shortcut_map(app)
 
+    def refresh_shortcuts(self) -> None:
+        """Update the shortcut texts (after the keybindings are changed)."""
+        self._shortcuts = _shortcut_map(self._app)
+
     def command_id(self, key: int) -> str | None:
         """Return the command ID of the given key."""
         if 0 <= key < len(self._entries):

@@ -207,6 +207,7 @@ export default {
     <div
       ref="root"
       :class="['himena-table', {'himena-monospace': monospace}]"
+      @mousedown.middle.prevent="startPan"
       @paste="onPaste"
       @contextmenu.prevent
     >
@@ -718,6 +719,29 @@ export default {
         const j = axis === "col" ? c : r;
         this.ranges.splice(this.ranges.length - 1, 1, select(j, true));
       });
+    },
+    // Scroll the table by dragging with the middle button (as in the Qt backend).
+    startPan(e) {
+      if (this.editing) this.commitEdit();
+      this.endDrag();
+      const sc = this.$refs.scroller;
+      const root = this.$refs.root;
+      const x0 = e.clientX;
+      const y0 = e.clientY;
+      const left0 = sc.scrollLeft;
+      const top0 = sc.scrollTop;
+      const move = (ev) => {
+        sc.scrollLeft = left0 - (ev.clientX - x0);
+        sc.scrollTop = top0 - (ev.clientY - y0);
+      };
+      const up = () => {
+        root.classList.remove("himena-panning");
+        this.endDrag();
+      };
+      root.classList.add("himena-panning");
+      this._drag = { move, up };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
     },
     startDrag(onMove) {
       this.endDrag();

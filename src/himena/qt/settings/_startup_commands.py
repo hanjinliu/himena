@@ -18,7 +18,9 @@ class QStartupCommandsPanel(QtW.QWidget):
             "List command IDs to be executed at startup.",
         )
         self._text_edit = QtW.QPlainTextEdit(self)
-        self._text_edit.setPlainText("\n".join(self._ui.app_profile.startup_commands))
+        self._text_edit.setPlainText(
+            "\n".join(cmd for cmd, _ in self._ui.app_profile.startup_commands)
+        )
         self._footer = QtW.QWidget(self)
         _footer_layout = QtW.QHBoxLayout(self._footer)
         _footer_layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
@@ -36,20 +38,18 @@ class QStartupCommandsPanel(QtW.QWidget):
         self._text_edit.textChanged.connect(self._on_text_changed)
 
     def _apply_changes(self):
-        commands: list[str] = []
-        commands_unknown: list[str] = []
         app = self._ui.model_app
-        for line in self._text_edit.toPlainText().splitlines():
-            line = line.strip()
-            if line not in app.commands:
-                commands_unknown.append(line)
-            commands.append(line)
+        lines = self._text_edit.toPlainText().splitlines()
+        commands = [line.strip() for line in lines if line.strip()]
+        commands_unknown = [cmd for cmd in commands if cmd not in app.commands]
+        # the parameters of the commands are kept
+        self._ui.app_profile.with_startup_commands(commands).save()
         if commands_unknown:
-            self._msg_label.setText(f"Unknown commands: {', '.join(commands_unknown)}")
+            self._msg_label.setText(
+                f"Saved, but unknown commands: {', '.join(commands_unknown)}"
+            )
         else:
             self._msg_label.setText("Changes applied.")
-        self._ui.app_profile.startup_commands = commands
-        self._ui.app_profile.save()
 
     def _on_text_changed(self):
         self._msg_label.clear()

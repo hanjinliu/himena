@@ -56,6 +56,26 @@ def test_old_plugin_names_are_migrated(tmp_path):
     ]
 
 
+def test_old_startup_commands_are_migrated(tmp_path):
+    import json
+
+    from himena.profile import _current_version
+
+    # the settings dialog of older versions saved the command IDs only
+    path = tmp_path / "old.json"
+    data = {
+        "name": "old",
+        "version": _current_version(),
+        "startup_commands": ["new-tab", ["show-about", {"a": 1}]],
+    }
+    path.write_text(json.dumps(data))
+    prof = AppProfile.from_json(path)
+    assert prof.startup_commands == [("new-tab", None), ("show-about", {"a": 1})]
+
+    prof = prof.with_startup_commands(["show-about", "new-window"])
+    assert prof.startup_commands == [("show-about", {"a": 1}), ("new-window", None)]
+
+
 def test_default_widget_plugins_are_backend_independent():
     from importlib import import_module
 

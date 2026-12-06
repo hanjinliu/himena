@@ -315,7 +315,7 @@ def test_widget_impl_plugins():
     result = _install_one("himena_builtins.widget_impl.text", False, "web")
     assert result is not None and result.error is None
     # no web implementation
-    assert _install_one("himena_builtins.widget_impl.stack", False, "web") is None
+    assert _install_one("himena_builtins.widget_impl.console", False, "web") is None
 
 
 def test_keybinding_to_js():
@@ -1646,3 +1646,385 @@ def test_image_widgets_are_registered():
     assert result is not None and result.error is None
     # ROIs are not supported in the web backend
     assert _install_one("himena_builtins.widget_impl.rois", False, "web") is None
+
+
+def test_settings_dialog(web_ui):
+    from app_model.types import KeyBinding
+    from nicegui import json as ng_json
+
+    from himena.web.settings import SettingsDialog, show_settings_dialog
+
+    web_ui.app_profile.model_copy(
+        update={"startup_commands": [("new-tab", {"x": 1})]}
+    ).save()
+    dialog = show_settings_dialog(web_ui)
+    assert isinstance(dialog, SettingsDialog)
+    assert dialog.tab_names == [
+        "Appearance",
+        "Plugins",
+        "Startup",
+        "Keybindings",
+        "Configurations",
+        "Warnings",
+    ]
+    for name in dialog.tab_names:
+        assert dialog.select(name) is dialog.panel(name)
+    # all the elements can be sent to the browser
+    for element in list(web_ui._backend_main_window._client.elements.values()):
+        ng_json.dumps(element._to_dict())
+
+    # appearance
+    dialog.panel("Appearance").set_theme("dark-green")
+    assert web_ui.theme.name == "dark-green"
+    assert web_ui.app_profile.theme == "dark-green"
+
+    # keybindings (the text depends on the OS, e.g. "Control+Option+K" on macOS)
+    ctrl_alt_k = KeyBinding.from_str("Ctrl+Alt+K")
+    edit = dialog.panel("Keybindings")
+    edit.select_command("open-file")
+    assert edit.selected_command_id() == "open-file"
+    edit.record(ctrl_alt_k.to_text())
+    edit.apply_pending()
+    kbd = web_ui.model_app.keybindings.get_keybinding("open-file")
+    assert kbd.keybinding == ctrl_alt_k
+    assert web_ui.app_profile.keybinding_overrides
+    # the browser reports the physical modifiers on any OS
+    assert "Ctrl+Alt+KeyK" in web_ui._backend_main_window._menubar._props["keymap"]
+    edit.restore_default()
+    assert not web_ui.app_profile.keybinding_overrides
+    kbd = web_ui.model_app.keybindings.get_keybinding("open-file")
+    assert kbd.keybinding != ctrl_alt_k
+
+    # plugin configurations
+    configs = dialog.panel("Configurations")
+    assert "builtins:WebSpreadsheet" in configs._groups
+    configs.filter_configs("no-such-config-xyz")
+    assert not any(configs.is_visible(key) for key in configs._groups)
+    configs.filter_configs("")
+    assert all(configs.is_visible(key) for key in configs._groups)
+
+    # startup commands
+    startup = dialog.panel("Startup")
+    assert startup.text == "new-tab"
+    startup.set_text("new-tab\n\n unknown-command-xyz \n")
+    startup.apply_changes()
+    assert "unknown-command-xyz" in startup._msg.text
+    assert web_ui.app_profile.startup_commands == [
+        ("new-tab", {"x": 1}),
+        ("unknown-command-xyz", None),
+    ]
+    startup.set_text("new-tab\n")
+    startup.apply_changes()
+    assert web_ui.app_profile.startup_commands == [("new-tab", {"x": 1})]
+
+    # warning filters
+    warnings_panel = dialog.panel("Warnings")
+    row = warnings_panel.add_filter()
+    row.message.set_value("abc(")  # invalid regex
+    warnings_panel.apply_changes()
+    assert web_ui.app_profile.warning_filters == []
+    row.message.set_value("abc")
+    row.category.set_value("UserWarning")
+    warnings_panel.apply_changes()
+    assert len(web_ui.app_profile.warning_filters) == 1
+
+    # plugins
+    plugins = dialog.panel("Plugins")
+    assert "himena_builtins.new" in plugins.plugin_list()
+    plugins.set_checked("himena_builtins.new", False)
+    assert "himena_builtins.new" not in plugins.plugin_list()
+    plugins.apply_changes()
+    assert "himena_builtins.new" not in web_ui.app_profile.plugins
+
+    # open the JSON file of the profile
+    dialog.open_json()
+    assert len(list(web_ui.iter_windows())) == 1
+
+
+def test_js_key_to_keybinding():
+    from app_model.types import KeyBinding
+
+    from himena.web.settings._keybind_edit import js_key_to_keybinding
+
+    def as_text(key: str) -> str:
+        # the text depends on the OS, e.g. "Control+K" on macOS
+        return KeyBinding.from_str(key).to_text()
+
+    assert js_key_to_keybinding("KeyK", ctrl=True) == as_text("Ctrl+K")
+    assert js_key_to_keybinding("Digit1", shift=True, alt=True) == as_text(
+        "Shift+Alt+1"
+    )
+    assert js_key_to_keybinding("ArrowUp") == as_text("Up")
+    assert js_key_to_keybinding("F5") == "F5"
+    assert js_key_to_keybinding("NoSuchKey") is None
+    # the text is parsed back to the same keybinding on any OS
+    text = js_key_to_keybinding("KeyK", ctrl=True, alt=True, meta=True)
+    assert KeyBinding.from_str(text) == KeyBinding.from_str("Ctrl+Alt+Meta+K")
+
+
+def test_excel_edit(web_ui):
+    from himena.standards.model_meta import DictMeta
+    from himena_builtins.web.widgets import WebExcelEdit
+
+    win = web_ui.add_object(
+        {"a": [["1", "2"], ["3", "4"]], "b": [["x"]]},
+        type=StandardType.EXCEL,
+        title="book",
+        metadata=DictMeta(current_tab="b"),
+    )
+    excel = win.widget
+    assert isinstance(excel, WebExcelEdit)
+    assert excel.sheet_names() == ["a", "b"]
+    assert excel.current_index() == 1
+    assert not excel.is_modified()
+    model = win.to_model()
+    assert model.type == StandardType.EXCEL
+    assert list(model.value) == ["a", "b"]
+    assert model.value["a"].tolist() == [["1", "2"], ["3", "4"]]
+    assert model.metadata.current_tab == "b"
+
+    # sheets
+    excel.add_new_tab()
+    assert excel.sheet_names() == ["a", "b", "Sheet-3"]
+    assert excel.current_index() == 2
+    assert excel.is_modified()
+    excel.rename_sheet(2, "c")
+    with pytest.raises(ValueError):
+        excel.rename_sheet(2, "a")
+    assert excel.sheet_names() == ["a", "b", "c"]
+    excel.remove_sheet(2)
+    assert excel.sheet_names() == ["a", "b"]
+    assert excel.current_index() == 1
+    excel.set_modified(False)
+
+    # edit the cell from the control widget
+    excel.set_current_index(0)
+    sheet = excel.current_sheet()
+    sheet.table.table.set_selections([], current=(1, 0))
+    control = excel.control_widget()
+    control._update_value()
+    assert control.value_edit.value == "3"
+    control.value_edit.set_value("30")
+    control.commit_value()
+    assert win.to_model().value["a"].tolist() == [["1", "2"], ["30", "4"]]
+    assert excel.is_modified()
+    excel.set_modified(False)
+    assert not excel.is_modified()
+
+    # tabs are drag sources
+    listeners = excel.sheets[0].tab._event_listeners.values()
+    assert any(listener.type == "pointerdown" for listener in listeners)
+
+    excel.set_editable(False)
+    assert not excel.is_editable()
+    assert not excel._add_btn.enabled
+
+
+def test_excel_drag_and_drop(web_ui):
+    import asyncio
+
+    from himena.web._drag import ACCEPT_CLASS, drag_manager_for
+
+    backend = web_ui._backend_main_window
+    manager = drag_manager_for(backend._client)
+    book = web_ui.add_object(
+        {"a": [["1", "2"]], "b": [["x"]]}, type=StandardType.EXCEL, title="book"
+    )
+    table = web_ui.add_object([["5", "6"]], type=StandardType.TABLE, title="t")
+    book_frame = backend._sub_for(book._frontend_widget()).frame
+    table_frame = backend._sub_for(table._frontend_widget()).frame
+
+    # drag the table window to the Excel window
+    backend._on_window_drag_started(backend._sub_for(table._frontend_widget()))
+    assert manager.source.window is table
+    assert ACCEPT_CLASS in book_frame.classes
+    assert ACCEPT_CLASS not in table_frame.classes
+    asyncio.run(manager.drop({"kind": "element", "id": book_frame.id}))
+    assert manager.source is None
+    assert ACCEPT_CLASS not in book_frame.classes
+    assert book.widget.sheet_names() == ["a", "b", "t"]
+    assert not table.is_alive  # input is deleted
+
+    # drag a sheet to the empty space of the tab
+    source = book.widget._drag_source(book.widget.sheets[1])
+    assert source.type == StandardType.TABLE
+    manager.start(source)
+    assert ACCEPT_CLASS not in book_frame.classes  # dragged from the window
+    asyncio.run(manager.drop({"kind": "area", "x": 300, "y": 200}))
+    new_win = web_ui.current_window
+    assert new_win is not book
+    assert new_win.model_type() == StandardType.TABLE
+    assert new_win.to_model().value.tolist() == [["x"]]
+    rect = new_win.rect
+    assert rect.left == 300 - rect.width // 2
+    assert book.is_alive
+    assert book.to_model().workflow  # the sheet was dragged by a command
+    steps = new_win.to_model().workflow.steps
+    assert steps[-1].command_id == "builtins:QDictOfWidgetEdit:select-tab"
+
+    # drag a sheet to a new tab
+    manager.start(book.widget._drag_source(book.widget.sheets[0]))
+    asyncio.run(manager.drop({"kind": "newtab"}))
+    assert len(web_ui.tabs) == 2
+    assert web_ui.tabs[1][0].to_model().value.tolist() == [["1", "2"]]
+
+
+def test_drag_windows(web_ui):
+    import asyncio
+
+    from himena.web._drag import drag_manager_for
+
+    backend = web_ui._backend_main_window
+    manager = drag_manager_for(backend._client)
+    win0 = web_ui.add_object("abc", type=StandardType.TEXT, title="text")
+    web_ui.add_tab("tab-1")
+    assert len(web_ui.tabs) == 2
+
+    # to another tab
+    backend._on_window_drag_started(backend._sub_for(win0._frontend_widget()))
+    asyncio.run(manager.drop({"kind": "tab", "index": 1}))
+    assert len(web_ui.tabs[0]) == 0
+    assert web_ui.tabs[1][0] is win0
+
+    # to a new tab
+    backend._on_window_drag_started(backend._sub_for(win0._frontend_widget()))
+    asyncio.run(manager.drop({"kind": "newtab"}))
+    assert len(web_ui.tabs) == 3
+    assert web_ui.tabs[2][0] is win0
+
+    # a window dropped to the empty space does nothing
+    backend._on_window_drag_started(backend._sub_for(win0._frontend_widget()))
+    asyncio.run(manager.drop({"kind": "area", "x": 10, "y": 10}))
+    assert web_ui.tabs[2][0] is win0
+
+    # invalid targets
+    backend._on_window_drag_started(backend._sub_for(win0._frontend_widget()))
+    asyncio.run(manager.drop({"kind": "tab", "index": 10}))
+    asyncio.run(manager.drop(None))
+    assert web_ui.tabs[2][0] is win0
+
+
+def test_drag_window_to_magicgui_fields(web_ui):
+    import asyncio
+
+    from himena.web._drag import ACCEPT_CLASS, drag_manager_for
+    from himena.web.magicgui import ModelDrop, SubWindowDrop, use_nicegui_app
+
+    backend = web_ui._backend_main_window
+    manager = drag_manager_for(backend._client)
+    win0 = web_ui.add_object("abc", type=StandardType.TEXT, title="text")
+    win1 = web_ui.add_object([[1, 2]], type=StandardType.TABLE, title="table")
+    with backend._in_staging(), use_nicegui_app():
+        win_drop = SubWindowDrop(types=[StandardType.TABLE])
+        model_drop = ModelDrop(types=[StandardType.TEXT])
+    web_ui.add_widget(win_drop.native, title="drop")
+    web_ui.add_widget(model_drop.native, title="drop2")
+
+    backend._on_window_drag_started(backend._sub_for(win0._frontend_widget()))
+    assert ACCEPT_CLASS in model_drop.native.classes
+    assert ACCEPT_CLASS not in win_drop.native.classes
+    asyncio.run(manager.drop({"kind": "element", "id": model_drop.native.id}))
+    assert model_drop.value.value == "abc"
+    assert win0.is_alive
+
+    backend._on_window_drag_started(backend._sub_for(win1._frontend_widget()))
+    assert ACCEPT_CLASS in win_drop.native.classes
+    asyncio.run(manager.drop({"kind": "element", "id": win_drop.native.id}))
+    assert win_drop.value is win1
+
+
+def test_tab_area(web_ui):
+    from himena.web._elements import TabArea
+
+    backend = web_ui._backend_main_window
+    web_ui.add_tab("tab")
+    area = backend._tabs[0].area
+    assert isinstance(area, TabArea)
+    assert "himena-tab-area" in area.classes
+    _emit(area, "resized", [800, 600])
+    assert area.size == (800, 600)
+
+
+def test_workflow_view(web_ui, tmp_path):
+    import asyncio
+
+    from himena.style import get_global_styles
+    from himena.workflow import CommandExecution, LocalReaderMethod, UserInput
+    from himena_builtins.web.widgets import WebWorkflowView
+    from himena_builtins.web.widgets.workflow import mermaid_label
+
+    path = tmp_path / "a.txt"
+    path.write_text("xyz")
+    src = web_ui.read_file(path)
+    web_ui.exec_action("duplicate-window")
+    dup = web_ui.current_window
+    wf = dup.to_model().workflow
+    assert isinstance(wf[0], LocalReaderMethod)
+    assert isinstance(wf[-1], CommandExecution)
+
+    win = web_ui.add_object(wf, type=StandardType.WORKFLOW, title="wf")
+    view = win.widget
+    assert isinstance(view, WebWorkflowView)
+    source = view.mermaid_source()
+    assert source.startswith("flowchart TD")
+    assert "s0 --> s1" in source
+    assert "[Local File]" in source
+    assert view.selected_step is None
+    assert not view._btn_execute.enabled
+
+    # select a node by clicking
+    _emit(view._chart, "node_click", "s1")
+    assert view.selected_step is wf[-1]
+    assert "stroke:#FF3030" in view.mermaid_source()
+    assert view._detail_title.text.startswith("[Command]")
+    assert "command_id = 'duplicate-window'" in view._detail_lines.text
+    assert view._btn_execute.enabled
+    assert not view._btn_edit.enabled
+    assert not view._chk_added.enabled  # the last step
+
+    # execute the workflow (the file is read again)
+    _emit(view._chart, "node_click", "s0")
+    n_windows = len(list(web_ui.iter_windows()))
+    asyncio.run(view.execute_upto())
+    assert len(list(web_ui.iter_windows())) == n_windows + 1
+    assert web_ui.current_window.to_model().value == "xyz"
+
+    # find the window
+    view.find_window()
+    assert web_ui.current_window is src
+
+    # mark the step
+    view.set_to_be_added(True)
+    assert wf[0].process_output
+    assert view.is_modified()
+    assert "fill:#A3F020" in view.mermaid_source()
+
+    # replace with a model input
+    view.replace_with_input("model")
+    assert isinstance(view.selected_step, UserInput)
+    assert view.model_type() == StandardType.WORKFLOW_PARAMETRIC
+    assert view._btn_edit.enabled
+    assert not view._btn_execute.enabled
+    view.set_user_input(view.selected_step.id, "Input text", "doc")
+    assert view.selected_step.label == "Input text"
+    model = win.to_model()
+    assert model.type == StandardType.WORKFLOW_PARAMETRIC
+    assert model.extension_default == ".workflow.json"
+
+    view.set_editable(False)
+    assert not view._btn_model.enabled
+    view.replace_with_input("file")  # nothing happens
+    assert view.selected_step.how == "model"
+
+    # dark theme
+    view.theme_changed_callback(get_global_styles()["dark-green"])
+    assert view.mermaid_source().startswith('%%{init: {"theme": "dark"}}%%')
+
+    assert mermaid_label('a "b" <c>\n#1') == "a #quot;b#quot; #lt;c#gt;<br/>#35;1"
+
+
+def test_stack_widgets_are_registered():
+    from himena.plugins.install import _install_one
+
+    result = _install_one("himena_builtins.widget_impl.stack", False, "web")
+    assert result is not None and result.error is None

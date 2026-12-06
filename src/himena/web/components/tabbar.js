@@ -1,6 +1,11 @@
 // Tab bar of the main window.
 //
 // Tab format: {k: key, title}
+//
+// The tabs are drop targets of the windows and models dragged by `himena_drag`.
+
+// loaded here so that `window.himenaDrag` is always available
+import "himena_drag";
 
 export default {
   props: {
@@ -18,6 +23,7 @@ export default {
         :key="tab.k"
         :class="['himena-tab', {'himena-tab-active': i === current}]"
         :title="tab.title"
+        :data-himena-tab="i"
         @click="onSelect(i)"
         @dblclick.stop="startRename(i)"
         @mousedown.middle.prevent="$emit('close', i)"

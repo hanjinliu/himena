@@ -17,6 +17,8 @@ def _set_prop(element: Element, name: str, value: Any) -> None:
 
 # JS library of the menu lists, shared by the menubar and the popup menus
 _MENULIST_LIB = "components/himena_menulist.js"
+# JS library of the drag of windows and models (see `himena.web._drag`)
+_DRAG_LIB = "components/himena_drag.js"
 
 
 class MenuBar(Element, component="components/menubar.js", dependencies=[_MENULIST_LIB]):
@@ -62,7 +64,7 @@ class ToolBar(Element, component="components/toolbar.js"):
         self.on("command", lambda e: callback(int(e.args)))
 
 
-class TabBar(Element, component="components/tabbar.js"):
+class TabBar(Element, component="components/tabbar.js", dependencies=[_DRAG_LIB]):
     """Tab bar of the main window."""
 
     def __init__(self) -> None:
@@ -126,8 +128,34 @@ class SizeObserver(Element, component="components/sizeobserver.js"):
         self._callback(*self._size)
 
 
+class TabArea(Element, component="components/tabarea.js"):
+    """The area of a tab that contains the sub-windows.
+
+    It reports its size, and pans the sub-windows by dragging the empty space with the
+    middle button.
+    """
+
+    def __init__(self, callback: Callable[[int, int], Any]) -> None:
+        super().__init__()
+        self._size: tuple[int, int] | None = None
+        self._callback = callback
+        self.on("resized", self._on_resized)
+
+    @property
+    def size(self) -> tuple[int, int] | None:
+        """The last reported (width, height)."""
+        return self._size
+
+    def _on_resized(self, e: GenericEventArguments) -> None:
+        w, h = e.args
+        self._size = (int(w), int(h))
+        self._callback(*self._size)
+
+
 class SubWindowFrame(
-    Element, component="components/subwindow.js", dependencies=[_MENULIST_LIB]
+    Element,
+    component="components/subwindow.js",
+    dependencies=[_MENULIST_LIB, _DRAG_LIB],
 ):
     """Frame of a sub-window (title bar, buttons and resize handles)."""
 

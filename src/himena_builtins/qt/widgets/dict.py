@@ -6,12 +6,13 @@ from qtpy import QtWidgets as QtW, QtCore, QtGui
 from himena.standards.model_meta import DictMeta
 from himena.qt._qrename import QTabRenameLineEdit
 from himena.qt import drag_command
-from himena.types import DropResult, Parametric, WidgetDataModel
+from himena.types import DropResult, WidgetDataModel
 from himena.consts import DefaultFontFamily, StandardType
-from himena.plugins import validate_protocol, register_hidden_function
-
-_CMD_MERGE_TAB = "builtins:QDictOfWidgetEdit:merge-tab"
-_CMD_SELECT_TAB = "builtins:QDictOfWidgetEdit:select-tab"
+from himena.plugins import validate_protocol
+from himena_builtins._dict_commands import (
+    CMD_MERGE_TAB as _CMD_MERGE_TAB,
+    CMD_SELECT_TAB as _CMD_SELECT_TAB,
+)
 
 
 class QRightClickableTabBar(QtW.QTabBar):
@@ -218,49 +219,3 @@ class QDictOfWidgetEdit(QtW.QTabWidget):
 class QTabControl(QtW.QWidget):
     def update_for_component(self, widget: QtW.QWidget | None):
         raise NotImplementedError
-
-
-@register_hidden_function(command_id=_CMD_SELECT_TAB)
-def select_tab(model: WidgetDataModel) -> Parametric:
-    def run(index: int, model_type: str) -> WidgetDataModel:
-        d = dict(model.value)
-        key = list(d.keys())[index]
-        value = d[key]
-        return WidgetDataModel(
-            value=value,
-            type=model_type,
-            title=key,
-        )
-
-    return run
-
-
-@register_hidden_function(command_id=_CMD_MERGE_TAB)
-def merge_tab(model: WidgetDataModel) -> Parametric:
-    def run(incoming: WidgetDataModel) -> WidgetDataModel:
-        out = dict(model.value)
-        if incoming.is_subtype_of(StandardType.DICT):
-            for key, value in dict(incoming.value).items():
-                _update_dict_no_duplicate(out, key, value)
-        else:
-            _update_dict_no_duplicate(out, incoming.title, incoming.value)
-        return model.with_value(out)
-
-    return run
-
-
-def _update_dict_no_duplicate(dict_: dict, key: str, value):
-    if key not in dict_:
-        dict_[key] = value
-        return dict_
-
-    if "-" in key and key.rsplit("-")[-1].isdigit():
-        prefix, num_str = key.rsplit("-", 1)
-        num = int(num_str) + 1
-    else:
-        prefix = key
-        num = 0
-    while f"{prefix}-{num}" in dict_:
-        num += 1
-    dict_[f"{prefix}-{num}"] = value
-    return dict_

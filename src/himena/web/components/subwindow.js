@@ -6,8 +6,12 @@
 // The buttons at the top-left open the popup menus of the window, of the model and of
 // the action hints. The items of a popup are built by the server ("popup" event, then
 // `showPopup`), and the chosen item is sent back with the popup ID ("popupcommand").
+//
+// The middle button (or Ctrl + left button) on the title bar drags the window to other
+// tabs, windows or fields ("dragstart" and "dragdrop" events, see `himena_drag`).
 
 import { MenuList, menuSets } from "himena_menulist";
+import { isDragButton, startDrag } from "himena_drag";
 
 const MIN_WIDTH = 120;
 const MIN_HEIGHT = 60;
@@ -43,7 +47,18 @@ export default {
     preview: Boolean,
     modelmenu: Boolean, // show the buttons of the model menu and the action hints
   },
-  emits: ["activate", "rect", "state", "close", "rename", "popup", "popupcommand"],
+  emits: [
+    "activate",
+    "rect",
+    "state",
+    "close",
+    "rename",
+    "popup",
+    "popupcommand",
+    "dragstart",
+    "dragdrop",
+    "hover",
+  ],
   data() {
     return {
       localRect: null,
@@ -53,11 +68,13 @@ export default {
       popup: null,
       // kind of the open popup
       popupOpen: null,
+      // whether this window is being dragged to somewhere else
+      dragging: false,
     };
   },
   template: `
     <div
-      :class="['himena-subwindow', 'himena-state-' + state, {'himena-active': active, 'himena-preview': preview}]"
+      :class="['himena-subwindow', 'himena-state-' + state, {'himena-active': active, 'himena-preview': preview, 'himena-drag-source': dragging}]"
       :style="frameStyle"
       @pointerdown.capture="onPointerDown"
     >
@@ -65,6 +82,8 @@ export default {
         v-show="titlebar && state !== 'full'"
         class="himena-subwindow-titlebar"
         @pointerdown="startMove"
+        @mousedown.middle.prevent
+        @mouseenter="$emit('hover')"
         @dblclick="onTitleDoubleClick"
       >
         <span
@@ -210,12 +229,50 @@ export default {
       target.addEventListener("pointercancel", up);
     },
     startMove(e) {
-      if (e.button !== 0 || this.renaming) return;
+      if (this.renaming) return;
+      if (isDragButton(e)) {
+        this.startWindowDrag(e);
+        return;
+      }
+      if (e.button !== 0) return;
       if (this.state === "max" || this.state === "full") return;
       e.preventDefault();
       this.drag(e, (r0, dx, dy) => {
         this.localRect = [Math.round(r0[0] + dx), Math.max(0, Math.round(r0[1] + dy)), r0[2], r0[3]];
       });
+    },
+    startWindowDrag(e) {
+      startDrag(
+        e,
+        this.title,
+        () => {
+          this.dragging = true;
+          this.$emit("dragstart");
+        },
+        (target) => {
+          this.dragging = false;
+          this.$emit("dragdrop", target);
+        },
+      );
+    },
+    // Move the window locally by (dx, dy) from where the panning started (called by the
+    // tab area), until `endPan` sends the new geometry to the server.
+    panBy(dx, dy) {
+      if (this.state !== "normal") return;
+      if (!this._panOrigin) this._panOrigin = this.currentRect();
+      const r0 = this._panOrigin;
+      this.localRect = [r0[0] + dx, r0[1] + dy, r0[2], r0[3]];
+    },
+    endPan() {
+      const r0 = this._panOrigin;
+      this._panOrigin = null;
+      if (!r0) return;
+      const r1 = this.localRect;
+      if (r1 && (r1[0] !== r0[0] || r1[1] !== r0[1])) {
+        this.$emit("rect", r1);
+      } else {
+        this.localRect = null;
+      }
     },
     startResize(e, horizontal, vertical) {
       if (e.button !== 0) return;

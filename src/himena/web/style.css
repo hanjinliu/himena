@@ -1484,3 +1484,374 @@ body {
 .himena-image-opacity {
   width: 100px;
 }
+
+/* ---------------------------------------------------------------- settings dialog */
+
+.himena-settings-card {
+  width: 860px;
+  max-width: 94vw !important;
+  height: 600px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 8px 12px;
+}
+
+.himena-settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  gap: 8px;
+}
+
+.himena-settings-side {
+  flex: none;
+  width: 150px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--himena-background-strong);
+  padding-right: 4px;
+}
+
+.himena-settings-tabs .q-tab {
+  justify-content: flex-start;
+  min-height: 32px;
+  font-size: 14px;
+}
+
+.himena-settings-panels {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.himena-settings-panels > .q-panel > div,
+.himena-settings-panels .q-tab-panel {
+  height: 100%;
+}
+
+.himena-settings-panels .q-tab-panel {
+  display: flex;
+  flex-direction: column;
+  /* NiceGUI aligns the children to the start, which lets wide tables overflow */
+  align-items: stretch;
+  padding: 0 4px;
+}
+
+.himena-settings-title {
+  font-size: 18px;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+  margin-bottom: 6px;
+  padding-bottom: 2px;
+}
+
+.himena-settings-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.himena-settings-instruction {
+  font-size: 12px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-settings-scroll {
+  flex: 1 1 auto;
+  min-height: 60px;
+  overflow: auto;
+}
+
+.himena-settings-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.himena-settings-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.himena-settings-monospace,
+.himena-settings-monospace textarea,
+.himena-settings-monospace input {
+  font-family: monospace;
+}
+
+.himena-settings-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: bold;
+}
+
+.himena-keybind-recorder {
+  width: 180px;
+}
+
+.himena-keybind-recorder input {
+  cursor: pointer;
+  font-family: monospace;
+}
+
+.himena-settings-keybind-table {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.himena-settings-keybind-table td,
+.himena-settings-keybind-table th {
+  font-size: 12px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.himena-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 36px);
+  gap: 8px;
+}
+
+.himena-theme-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: bold;
+  cursor: pointer;
+  border: 1px solid var(--himena-background-strong);
+}
+
+.himena-theme-swatch-checked {
+  outline: 3px solid #ff1414;
+  outline-offset: 1px;
+}
+
+.himena-settings-config-group {
+  margin-bottom: 8px;
+}
+
+.himena-settings-config-title {
+  font-weight: bold;
+  color: var(--himena-foreground-dim);
+  border-bottom: 1px solid var(--himena-background-strong);
+  margin-bottom: 2px;
+}
+
+.himena-warning-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.himena-warning-filter-row > :not(:last-child) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.himena-warning-filter-spacer {
+  flex: none !important;
+  width: 28px;
+}
+
+/* ------------------------------------------- drag of windows and models (middle button) */
+
+.himena-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  padding: 2px 8px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  border-radius: 4px;
+  color: var(--himena-foreground);
+  background-color: var(--himena-background-dim);
+  border: 1px solid var(--himena-highlight);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  opacity: 0.9;
+}
+
+body.himena-model-dragging,
+body.himena-model-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.himena-subwindow.himena-drag-source {
+  opacity: 0.5;
+}
+
+/* elements that accept the dragged item */
+.himena-drop-accept {
+  outline: 1px dashed var(--himena-highlight);
+  outline-offset: -1px;
+}
+
+.himena-drop-accept.himena-drop-hover,
+.himena-tab.himena-drop-hover,
+.himena-tabbar.himena-drop-hover {
+  outline: 2px solid var(--himena-highlight-strong);
+  outline-offset: -2px;
+}
+
+.himena-tab-area.himena-panning,
+.himena-table.himena-panning,
+.himena-table.himena-panning * {
+  cursor: grabbing !important;
+}
+
+/* ---------------- Excel editor ---------------- */
+
+.himena-excel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-excel-tabbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-bottom: 1px solid var(--himena-foreground-dim);
+}
+
+.himena-excel-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.himena-excel-tab {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.himena-excel-panels {
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.himena-excel-panels > .q-panel {
+  height: 100%;
+  overflow: hidden;
+}
+
+.himena-excel-panel {
+  height: 100%;
+  padding: 0;
+}
+
+.himena-excel-control {
+  flex-wrap: nowrap;
+}
+
+.himena-excel-value-edit {
+  width: 160px;
+  font-size: 12px;
+}
+
+.himena-excel-value-edit .q-field__native {
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 24px;
+}
+
+.himena-excel-control-stack {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* ---------------- workflow viewer ---------------- */
+
+.himena-workflow {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--himena-background);
+}
+
+.himena-workflow-chart {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+}
+
+.himena-workflow-chart .node {
+  cursor: pointer;
+}
+
+.himena-workflow-detail {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: 4px 6px;
+  border-top: 1px solid var(--himena-foreground-dim);
+  font-size: 12px;
+}
+
+.himena-workflow-detail-title {
+  font-weight: bold;
+}
+
+.himena-workflow-detail-lines {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+}
+
+.himena-workflow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  margin-top: 4px;
+}
+
+.himena-workflow-actions .q-checkbox__label {
+  font-size: 12px;
+}
+
+.himena-workflow-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 320px;
+}
