@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("nicegui", minversion="4.1")
 
+import sys
 from himena import StandardType  # noqa: E402
 from himena.standards.model_meta import TextMeta  # noqa: E402
 from himena.types import WidgetDataModel, WindowRect  # noqa: E402
