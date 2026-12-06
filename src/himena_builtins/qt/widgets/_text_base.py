@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Callable, Iterator
 
 from qtpy import QtWidgets as QtW
 from qtpy import QtGui, QtCore
 
 from himena.consts import MonospaceFontFamily
+from himena.widgets import show_tooltip
 from himena.qt._qfinderwidget import QFinderWidget
-from himena.widgets import current_instance
-from himena.utils.misc import is_absolute_file_path_string, is_url_string
 
 POINT_SIZES: list[int] = [5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72]  # fmt: skip
 TAB_SIZES: list[int] = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -29,9 +28,19 @@ class QMainTextEdit(QtW.QPlainTextEdit):
         self._language = "Plain Text"
         self._code_theme = "default"
         self._finder_widget: QFinderWidget | None = None
+        self.set_click_action(lambda p: False, lambda p: False)
 
     def is_modified(self) -> bool:
         return self.document().isModified()
+
+    def set_click_action(
+        self,
+        check_clickable: Callable[[str], bool],
+        clicked_action: Callable[[str], bool],
+    ):
+        """Define what text is clickable and what happens when clicked."""
+        self._check_clickable = check_clickable
+        self._clicked_action = clicked_action
 
     def syntax_highlight(self, lang: str | None = None):
         """Highlight syntax."""
@@ -335,9 +344,10 @@ class QMainTextEdit(QtW.QPlainTextEdit):
 
     def mouseMoveEvent(self, e: QtGui.QMouseEvent):
         """Change cursor to pointing hand when hovering over URLs"""
-        if (
-            e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier
-        ) and self._url_under_pos(e.pos()):
+        _can_click = self._url_under_pos(e.pos()) is not None
+        if _can_click:
+            show_tooltip("Ctrl+Click to open", behavior="until_move")
+        if (e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier) and _can_click:
             self.viewport().setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         else:
             self.viewport().setCursor(QtCore.Qt.CursorShape.IBeamCursor)
@@ -347,11 +357,7 @@ class QMainTextEdit(QtW.QPlainTextEdit):
         if (e.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier) and (
             part := self._url_under_pos(e.pos())
         ):
-            if is_url_string(part):
-                QtGui.QDesktopServices.openUrl(QtCore.QUrl(part))
-                return
-            elif is_absolute_file_path_string(part):
-                current_instance().read_file(part)  # open URL
+            if self._clicked_action(part):
                 return
         return super().mouseReleaseEvent(e)
 
@@ -371,12 +377,14 @@ class QMainTextEdit(QtW.QPlainTextEdit):
 
         # Check if we're hovering over a URL
         char_pos = cursor.positionInBlock()
-        for part in line.split():
-            if is_url_string(part) or is_absolute_file_path_string(part):
-                start = line.index(part)
-                end = start + len(part)
-                if start <= char_pos <= end:
-                    return part
+        parts = line.split()
+        start = 0
+        for part in parts:
+            len_part = len(part)
+            end = start + len_part + 1
+            if start <= char_pos <= end and self._check_clickable(part):
+                return part
+            start += len_part + 1  # +1 for the space between parts
 
 
 def _get_indents(text: str, tab_spaces: int = 4) -> str:
