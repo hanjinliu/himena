@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, TYPE_CHECKING
+from typing import Callable, Iterator, TYPE_CHECKING
 from encodings import normalize_encoding
 
 from qtpy import QtWidgets as QtW
@@ -13,6 +14,7 @@ from himena.types import WidgetDataModel
 from himena.standards.model_meta import TextMeta
 from himena.plugins import validate_protocol, config_field
 from himena.widgets import current_instance
+from himena.utils.misc import is_absolute_file_path_string, is_url_string
 
 from himena.qt import QComboButton, QColorSwatch
 from himena_builtins.qt.widgets._text_base import QMainTextEdit, POINT_SIZES, TAB_SIZES
@@ -51,6 +53,8 @@ class QTextEdit(QtW.QWidget):
         layout.addWidget(self._main_text_edit)
         self._model_type = StandardType.TEXT
         self._extension_default = ".txt"
+
+        self.set_click_action(self.default_is_clickable, self.default_clicked_action)
 
     @validate_protocol
     def control_widget(self) -> QTextControl:
@@ -166,6 +170,26 @@ class QTextEdit(QtW.QWidget):
 
     def setFocus(self):
         self._main_text_edit.setFocus()
+
+    def set_click_action(
+        self,
+        check_clickable: Callable[[str], bool],
+        clicked_action: Callable[[str], bool],
+    ):
+        """Define what text is clickable and what happens when clicked."""
+        return self._main_text_edit.set_click_action(check_clickable, clicked_action)
+
+    def default_is_clickable(self, part: str) -> bool:
+        return is_url_string(part) or is_absolute_file_path_string(part)
+
+    def default_clicked_action(self, part: str) -> bool:
+        if is_url_string(part):
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(part))
+            return True
+        elif is_absolute_file_path_string(part):
+            current_instance().read_file(part)  # open URL
+            return True
+        return False
 
     def _update_line_numbers(self):
         line_num = self._main_text_edit.textCursor().blockNumber() + 1
