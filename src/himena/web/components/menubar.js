@@ -40,6 +40,25 @@ function isEditable(target) {
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
 
+// The standard editing keys of text fields (copy, paste, undo, moving the caret by
+// words, ...). As in Qt, a focused text field handles them instead of the keybindings
+// of the application, e.g. Ctrl+V pastes the text instead of running "From Clipboard".
+const EDIT_KEYS = new Set();
+for (const mod of ["Ctrl", "Meta"]) {
+  for (const code of [
+    "KeyA", "KeyC", "KeyV", "KeyX", "KeyY", "KeyZ", "Backspace", "Delete", "Insert",
+    "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End",
+  ]) {
+    EDIT_KEYS.add(`${mod}+${code}`);
+  }
+  for (const code of [
+    "KeyV", "KeyZ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End",
+  ]) {
+    // keyString() puts "Shift" after "Ctrl" and before "Meta"
+    EDIT_KEYS.add(mod === "Ctrl" ? `Ctrl+Shift+${code}` : `Shift+Meta+${code}`);
+  }
+}
+
 export default {
   components: { HimenaMenuList: MenuList },
   props: {
@@ -135,6 +154,7 @@ export default {
       const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
       if (!hasModifier && (isEditable(e.target) || !/^F\d+$/.test(code))) return;
       const key = keyString(e);
+      if (EDIT_KEYS.has(key) && isEditable(e.target)) return;
       // As in Qt, a keybinding wins over the chords starting with the same key.
       if (this.keymapSet.has(key)) {
         consume(e);
