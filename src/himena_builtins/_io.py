@@ -79,7 +79,7 @@ def default_text_reader(file_path: Path) -> WidgetDataModel:
         extension_default=suffix,
         metadata=TextMeta(encoding=encoding),
     )
-    if typ in (StandardType.URL, StandardType.IPYNB):
+    if typ in (StandardType.URL, StandardType.IPYNB, StandardType.HTML):
         out = out.use_tab()
     return out
 

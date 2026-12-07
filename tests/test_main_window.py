@@ -692,6 +692,20 @@ def test_single_window_mode(make_himena_ui):
     assert himena_ui.tabs[0].name == "renamed2"
     assert himena_ui.tabs[0][0].title == "renamed2"
 
+def test_tab_model_added_to_a_tab(make_himena_ui):
+    himena_ui: MainWindow = make_himena_ui("mock")
+    tab = himena_ui.add_tab("chosen")
+    tab.add_data_model(create_model("a", type="text", title="a"))
+    # a model of its own tab is added to the tab the caller chose
+    win = tab.add_data_model(create_model("b", type="text", title="b").use_tab())
+    assert len(himena_ui.tabs) == 1
+    assert len(tab) == 2
+    assert tab[1] is win
+    assert not tab.is_single_window
+    # a dock widget cannot be in a tab
+    with pytest.raises(ValueError):
+        tab.add_data_model(create_model("c", type="text").use_dock_widget())
+
 @pytest.mark.parametrize("backend", ["mock", "qt"])
 def test_model_as_dock_widget(make_himena_ui, backend):
     himena_ui: MainWindow = make_himena_ui(backend)

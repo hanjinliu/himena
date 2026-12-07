@@ -1300,56 +1300,66 @@ def _click(button):
             events.handle_event(listener.handler, args)
 
 
-def test_rich_text_edit(web_ui, monkeypatch):
-    from himena_builtins.web.widgets import WebRichTextEdit
+def test_html_view(web_ui):
+    from himena_builtins.web.widgets import WebHtmlView
 
-    html = "<b>bold</b> text"
+    html = "<style>b { color: red; }</style><b>bold</b><script>document.title = 'x'</script>"
     win = web_ui.add_object(html, type=StandardType.HTML)
     widget = win.widget
-    assert isinstance(widget, WebRichTextEdit)
-    assert widget._editor._props["sanitize"]  # scripts are not run
+    assert isinstance(widget, WebHtmlView)
+    # the HTML is rendered as it is, including the styles and scripts
+    frame = widget._frame
+    assert frame.tag == "iframe"
+    # links to fragments ("#top") are of the document, not of the application page
+    assert frame._props["srcdoc"] == '<base href="about:srcdoc">' + html
+    sandbox = frame._props["sandbox"].split()
+    assert "allow-scripts" in sandbox
+    # the scripts cannot reach the application
+    assert "allow-same-origin" not in sandbox
+    assert "allow-top-navigation" not in sandbox
+    # a viewer without any control widget
+    assert not hasattr(widget, "control_widget")
+    assert not win.is_editable
     model = win.to_model()
     assert model.value == html
     assert model.extension_default == ".html"
     assert model.metadata.language == "HTML"
     assert not win.is_modified
 
-    # emulate editing in the browser
-    widget._editor.set_value("<i>new</i>")
-    assert win.is_modified
+    widget.update_model(WidgetDataModel(value="<i>new</i>", type=StandardType.HTML))
+    assert "<i>new</i>" in frame._props["srcdoc"]
     assert win.to_model().value == "<i>new</i>"
-    widget.set_modified(False)
-    assert not win.is_modified
 
-    calls = []
-    monkeypatch.setattr(widget._editor, "run_method", lambda *args: calls.append(args))
-    control = widget.control_widget()
-    for button in control._buttons:
-        _click(button)
-    assert calls == [
-        ("runCmd", "bold"),
-        ("runCmd", "italic"),
-        ("runCmd", "underline"),
-        ("runCmd", "strikeThrough"),
-    ]
-    widget.run_command("foreColor", "#ff0000")
-    assert calls[-1] == ("runCmd", "foreColor", "#ff0000")
 
-    # color swatches run the command in the browser
-    assert len(control._swatches) == 2
-    for swatch in control._swatches:
-        assert swatch._props["type"] == "color"
-        assert {lis.type for lis in swatch._event_listeners.values()} == {
-            "mousedown",
-            "change",
-        }
+_BASE = '<base href="about:srcdoc">'
 
-    widget.set_editable(False)
-    assert not widget.is_editable()
-    assert not any(button.enabled for button in control._buttons)
-    assert all("disabled" in swatch._props for swatch in control._swatches)
-    widget.set_editable(True)
-    assert not any("disabled" in swatch._props for swatch in control._swatches)
+
+@pytest.mark.parametrize(
+    "html, srcdoc",
+    [
+        ("<p>a</p>", f"{_BASE}<p>a</p>"),
+        # after the head tag
+        (
+            '<html><HEAD lang="en"><title>t</title></HEAD></html>',
+            f'<html><HEAD lang="en">{_BASE}<title>t</title></HEAD></html>',
+        ),
+        # not before the doctype, which would switch to the quirks mode
+        ("\n<!DOCTYPE html>\n<p>a</p>", f"\n<!DOCTYPE html>{_BASE}\n<p>a</p>"),
+        (
+            "<!doctype html><header>h</header>",
+            f"<!doctype html>{_BASE}<header>h</header>",
+        ),
+        # the base URL of the HTML is kept
+        (
+            '<head><base href="https://a.b/"></head>',
+            '<head><base href="https://a.b/"></head>',
+        ),
+    ],
+)
+def test_html_srcdoc(html, srcdoc):
+    from himena_builtins.web.widgets.text_previews import html_srcdoc
+
+    assert html_srcdoc(html) == srcdoc
 
 
 def test_markdown_edit(web_ui):

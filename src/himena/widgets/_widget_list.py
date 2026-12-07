@@ -28,6 +28,7 @@ from himena.types import (
     NewWidgetBehavior,
     Size,
     UseSubWindow,
+    UseTab,
     WidgetDataModel,
     WindowState,
     WindowRect,
@@ -506,16 +507,23 @@ class TabArea(SemiMutableSequence[SubWindow[_W]], _HasMainWindowRef[_W]):
         return self._add_data_model(model, ui._pick_widget(model))
 
     def _add_data_model(self, model: WidgetDataModel, widget: _W) -> SubWindow[_W]:
-        if isinstance(_use_sub := model.output_window_type, UseSubWindow):
+        # A model to be shown in its own tab (such as an HTML or a notebook file) is
+        # added to this tab as a sub-window, because the tab is chosen by the caller.
+        if isinstance(_out := model.output_window_type, (UseSubWindow, UseTab)):
             sub_win = self.add_widget(widget, title=model.title)
             sub_win._update_from_returned_model(model)
-            if rect_factory := _use_sub.window_rect_override:
+            if isinstance(_out, UseSubWindow) and (
+                rect_factory := _out.window_rect_override
+            ):
                 rect = WindowRect.from_tuple(*rect_factory(sub_win.size))
                 sub_win.rect = rect
             if model.extension_default is not None:
                 sub_win._extension_default_fallback = model.extension_default
         else:
-            raise ValueError("Unsupported output window type.")
+            raise ValueError(
+                f"{model.output_window_type!r} cannot be added to a tab. Add the model "
+                "to the main window instead."
+            )
         return sub_win
 
     def read_file(
