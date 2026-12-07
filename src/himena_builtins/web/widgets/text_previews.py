@@ -1,8 +1,8 @@
-"""Rich text (HTML) and Markdown widgets for the web backend."""
+"""HTML and Markdown widgets for the web backend."""
 
 from __future__ import annotations
 
-import json
+import re
 from typing import TYPE_CHECKING, Callable
 
 from nicegui import ui
@@ -26,6 +26,43 @@ _LINK_CLICK_JS = """(e) => {
   if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener');
 }"""
 
+# The HTML can do almost everything a page in a browser tab can do. Without
+# "allow-same-origin", the document is of an opaque origin, so its scripts cannot reach
+# the page, the cookies or the storage of the application. Without
+# "allow-top-navigation", it cannot navigate the application away.
+_HTML_SANDBOX = " ".join(
+    [
+        "allow-downloads",
+        "allow-forms",
+        "allow-modals",
+        "allow-popups",
+        "allow-popups-to-escape-sandbox",
+        "allow-scripts",
+    ]
+)
+_BASE_TAG = re.compile(r"<base\b", re.IGNORECASE)
+_HEAD_TAG = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+_DOCTYPE = re.compile(r"\s*<!doctype\b[^>]*>", re.IGNORECASE)
+
+
+def html_srcdoc(html: str) -> str:
+    """The HTML to be shown in a frame as its "srcdoc".
+
+    The base URL of a "srcdoc" document is that of the application page, so a link to
+    a fragment, such as "#top", would load the application page in the frame. The base
+    URL is set to "about:srcdoc" unless the HTML has its own, so that such links scroll
+    the document, and relative URLs (which cannot be resolved anyway) are not requested
+    from the application server.
+    """
+    if _BASE_TAG.search(html):
+        return html
+    base = '<base href="about:srcdoc">'
+    # NOTE: an element before "<!DOCTYPE html>" would switch it to the quirks mode
+    if (m := _HEAD_TAG.search(html)) or (m := _DOCTYPE.match(html)):
+        return html[: m.end()] + base + html[m.end() :]
+    return base + html
+
+
 # markdown2 extensions of the preview
 _MARKDOWN_EXTRAS = [
     "fenced-code-blocks",
@@ -36,38 +73,39 @@ _MARKDOWN_EXTRAS = [
 ]
 
 
-class WebRichTextEdit(ui.element):
-    """Editor of HTML rich text.
+class WebHtmlView(ui.element):
+    """Viewer of an HTML document.
 
-    The HTML is shown in a WYSIWYG editor. Scripts and other unsafe markups are removed
-    before shown. Use the control widget to change the style of the selected text.
+    The HTML is rendered in a frame as a browser tab renders it, including its styles
+    and scripts (e.g. an interactive plot saved as HTML). The document is isolated from
+    the application in a sandbox. Relative URLs, such as an image next to the HTML file,
+    cannot be resolved.
     """
 
-    __himena_widget_id__ = "builtins:WebRichTextEdit"
-    __himena_display_name__ = "Built-in HTML Text Editor"
+    __himena_widget_id__ = "builtins:WebHtmlView"
+    __himena_display_name__ = "Built-in HTML Viewer"
 
     def __init__(self):
         super().__init__("div")
-        self.classes("himena-rich-text-edit")
+        self.classes("himena-html-view")
+        self._value = ""
         with self:
-            # The value is sanitized by DOMPurify before shown (sanitize=True)
-            self._editor = ui.editor().props("flat square")
-        self._editor._props["toolbar"] = []
-        self._editor.on("click", js_handler=_LINK_CLICK_JS)
-        self._saved_value = ""
-        self._control = WebRichTextEditControl(self)
+            self._frame = ui.element("iframe").classes("himena-html-frame")
+        self._frame._props["sandbox"] = _HTML_SANDBOX
+        self._frame._props["srcdoc"] = ""
 
     @validate_protocol
     def update_model(self, model: WidgetDataModel[str]):
         if not isinstance(value := model.value, str):
             value = str(value)
-        self._editor.set_value(value)
-        self._saved_value = value
+        self._value = value
+        self._frame._props["srcdoc"] = html_srcdoc(value)
+        self._frame.update()
 
     @validate_protocol
     def to_model(self) -> WidgetDataModel[str]:
         return WidgetDataModel(
-            value=self._editor.value,
+            value=self._value,
             type=self.model_type(),
             extension_default=".html",
             metadata=TextMeta(language="HTML"),
@@ -80,125 +118,6 @@ class WebRichTextEdit(ui.element):
     @validate_protocol
     def size_hint(self) -> tuple[int, int]:
         return 400, 300
-
-    @validate_protocol
-    def is_modified(self) -> bool:
-        return self._editor.value != self._saved_value
-
-    @validate_protocol
-    def set_modified(self, value: bool) -> None:
-        if not value:
-            self._saved_value = self._editor.value
-
-    @validate_protocol
-    def is_editable(self) -> bool:
-        return self._editor.enabled
-
-    @validate_protocol
-    def set_editable(self, value: bool) -> None:
-        self._editor.set_enabled(value)
-        self._control.set_enabled(value)
-
-    @validate_protocol
-    def control_widget(self) -> WebRichTextEditControl:
-        return self._control
-
-    def run_command(self, command: str, param: str | None = None) -> None:
-        """Run a command of the editor (such as "bold") on the selected text.
-
-        See `document.execCommand` for the available commands.
-        """
-        if param is None:
-            self._editor.run_method("runCmd", command)
-        else:
-            self._editor.run_method("runCmd", command, param)
-
-    def _color_swatch_js(self, command: str) -> tuple[str, str]:
-        """JavaScript handlers ("mousedown" and "change") of a color swatch.
-
-        The selection of the editor is lost while the color dialog is open, so it is
-        saved before the dialog opens and the command is run on it after a color is
-        chosen. This is done in the browser.
-        """
-        editor = f"getElement({self._editor.id}).$refs.qRef"
-        on_mousedown = f"""() => {{
-  const el = {editor}.getContentEl();
-  const sel = document.getSelection();
-  const inside = sel.rangeCount > 0 && el.contains(sel.anchorNode);
-  el.himenaSavedRange = inside ? sel.getRangeAt(0).cloneRange() : null;
-}}"""
-        on_change = f"""(e) => {{
-  const q = {editor};
-  const el = q.getContentEl();
-  const range = el.himenaSavedRange;
-  if (!range) return;
-  el.focus({{preventScroll: true}});
-  const sel = document.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range.cloneRange());
-  q.caret.save();
-  q.runCmd({json.dumps(command)}, e.target.value);
-}}"""
-        return on_mousedown, on_change
-
-
-class WebRichTextEditControl(ui.element):
-    def __init__(self, text_edit: WebRichTextEdit):
-        super().__init__("div")
-        self.classes("himena-control")
-        self._text_edit = text_edit
-        self._enabled = True
-        self._buttons: list[ui.button] = []
-        self._swatches: list[ui.element] = []
-        with self:
-            self._color_swatch("FG:", "Change Foreground Color", "foreColor", "#000000")
-            self._color_swatch(
-                "BG:", "Change Background Color", "hiliteColor", "#ffff00"
-            )
-            for text, tooltip, command in [
-                ("<b>B</b>", "Toggle Bold", "bold"),
-                ("<i>I</i>", "Toggle Italic", "italic"),
-                ("<u>U</u>", "Toggle Underline", "underline"),
-                ("<s>S</s>", "Toggle Strike", "strikeThrough"),
-            ]:
-                self._style_button(text, tooltip, command)
-
-    def set_enabled(self, enabled: bool) -> None:
-        self._enabled = enabled
-        for button in self._buttons:
-            button.set_enabled(enabled)
-        for swatch in self._swatches:
-            if enabled:
-                swatch.props(remove="disabled")
-            else:
-                swatch.props("disabled")
-
-    def _style_button(self, html: str, tooltip: str, command: str) -> ui.button:
-        button = ui.button(
-            on_click=lambda: self._text_edit.run_command(command), color=None
-        )
-        with button:
-            ui.html(html, sanitize=False)
-        button.props("flat dense no-caps size=sm").classes("himena-control-button")
-        button.tooltip(tooltip)
-        # keep the focus (and the selection) in the editor
-        button.on("mousedown", js_handler="(e) => e.preventDefault()")
-        self._buttons.append(button)
-        return button
-
-    def _color_swatch(
-        self, label: str, tooltip: str, command: str, color: str
-    ) -> ui.element:
-        on_mousedown, on_change = self._text_edit._color_swatch_js(command)
-        with ui.element("label").classes("himena-color-swatch-group") as group:
-            ui.label(label)
-            swatch = ui.element("input").props(f'type=color value="{color}"')
-        group.tooltip(tooltip)
-        swatch.classes("himena-color-swatch")
-        swatch.on("mousedown", js_handler=on_mousedown)
-        swatch.on("change", js_handler=on_change)
-        self._swatches.append(swatch)
-        return swatch
 
 
 class WebMarkdownEdit(ui.element):

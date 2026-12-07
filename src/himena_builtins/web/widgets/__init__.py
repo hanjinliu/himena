@@ -1,5 +1,5 @@
 from himena_builtins.web.widgets.text import WebTextEdit, TextEditConfigs
-from himena_builtins.web.widgets.text_previews import WebMarkdownEdit, WebRichTextEdit
+from himena_builtins.web.widgets.text_previews import WebMarkdownEdit, WebHtmlView
 from himena_builtins.web.widgets.json_edit import WebJsonEdit
 from himena_builtins.web.widgets.url import WebUrlView
 from himena_builtins.web.widgets.table import WebSpreadsheet, SpreadsheetConfigs
@@ -18,7 +18,7 @@ from himena_builtins.web.widgets.workflow import WebWorkflowView
 __all__ = [
     "WebTextEdit",
     "TextEditConfigs",
-    "WebRichTextEdit",
+    "WebHtmlView",
     "WebMarkdownEdit",
     "WebJsonEdit",
     "WebUrlView",
