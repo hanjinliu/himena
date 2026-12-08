@@ -12,10 +12,14 @@ from himena.types import WidgetDataModel
 
 from himena_builtins.web.widgets.dataframe import WebDictView
 from himena_builtins.web.widgets.function import WebFunctionEdit
+from himena_builtins.web.widgets.model_stack import WebModelStack
+from himena_builtins.web.widgets.reader_not_found import WebReaderNotFound
 from himena_builtins.web.widgets.url import WebUrlView
 from himena_builtins.web.widgets.workflow import WebWorkflowView
 
 register_widget_class(StandardType.FUNCTION, WebFunctionEdit, priority=50)
+register_widget_class(StandardType.MODELS, WebModelStack, priority=50)
+register_widget_class(StandardType.READER_NOT_FOUND, WebReaderNotFound, priority=0)
 register_widget_class(StandardType.DICT, WebDictView, priority=10)
 register_widget_class(StandardType.WORKFLOW, WebWorkflowView, priority=50)
 register_widget_class(StandardType.URL, WebUrlView)

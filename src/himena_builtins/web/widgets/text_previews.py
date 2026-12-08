@@ -1,9 +1,10 @@
-"""HTML and Markdown widgets for the web backend."""
+"""HTML, Markdown and SVG widgets for the web backend."""
 
 from __future__ import annotations
 
+import itertools
 import re
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from nicegui import ui
 from nicegui.events import ValueChangeEventArguments
@@ -12,6 +13,8 @@ from himena.consts import StandardType
 from himena.plugins import validate_protocol
 from himena.standards.model_meta import TextMeta
 from himena.types import WidgetDataModel
+from himena_builtins._text_utils import svg_size_hint
+from himena_builtins.web.widgets._svg import inline_svg
 
 if TYPE_CHECKING:
     from himena.style import Theme
@@ -25,6 +28,16 @@ _LINK_CLICK_JS = """(e) => {
   const href = a.getAttribute('href') || '';
   if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener');
 }"""
+
+# Links in an SVG image ("href" or "xlink:href" of SVG 1.1) are handled in the same way.
+_SVG_LINK_CLICK_JS = """(e) => {
+  const a = e.target.closest('a');
+  if (!a) return;
+  e.preventDefault();
+  const href = a.getAttribute('href') || a.getAttribute('xlink:href') || '';
+  if (/^(https?:|mailto:)/i.test(href)) window.open(href, '_blank', 'noopener');
+}"""
+_SVG_VIEW_COUNTER = itertools.count()
 
 # The HTML can do almost everything a page in a browser tab can do. Without
 # "allow-same-origin", the document is of an opaque origin, so its scripts cannot reach
@@ -212,14 +225,145 @@ class WebMarkdownEdit(ui.element):
         self._preview.set_visibility(not is_raw)
 
 
-class WebMarkdownEditControl(ui.element):
-    def __init__(self, callback: Callable[[str], None]):
+class WebSvgView(ui.element):
+    """Viewer and editor of an SVG image.
+
+    The image is fit to the window, over a checkered background that shows the
+    transparent parts. Switch to "Raw" in the control widget to edit the SVG text. If
+    the text is not a valid SVG document, the last valid image is shown with a warning
+    (hover over it to see the reason).
+
+    The image is embedded in the page as an SVG element, so that it is drawn by the
+    browser at any size and its texts can be selected. Scripts in the SVG are not run.
+    """
+
+    __himena_widget_id__ = "builtins:WebSvgView"
+    __himena_display_name__ = "Built-in SVG Viewer"
+
+    def __init__(self):
+        super().__init__("div")
+        self.classes("himena-svg-view")
+        # the IDs and styles of the SVG must not conflict with other SVG images
+        num = next(_SVG_VIEW_COUNTER)
+        self._scope_class = f"himena-svg-{num}"
+        self._id_prefix = f"himena-svg-{num}-"
+        self._code_theme = "basicLight"
+        with self:
+            self._editor = ui.codemirror(
+                "", language="XML", theme=self._code_theme
+            ).classes("himena-svg-raw")
+            with ui.element("div").classes("himena-svg-preview") as self._preview:
+                # The HTML is sanitized by DOMPurify (sanitize=True)
+                self._canvas = ui.html("", sanitize=True).classes(
+                    f"himena-svg-canvas {self._scope_class}"
+                )
+                self._invalid_label = ui.label("Invalid SVG").classes(
+                    "himena-svg-invalid"
+                )
+        self._canvas.on("click", js_handler=_SVG_LINK_CLICK_JS)
+        self._editor.set_visibility(False)
+        self._invalid_label.set_visibility(False)
+        self._model_type = StandardType.SVG
+        self._extension_default = ".svg"
+        self._saved_value = ""
+        self._rendered = ""  # the last valid SVG document that is shown
+        self._control = WebPreviewControl(self._set_view_mode)
+
+    @validate_protocol
+    def update_model(self, model: WidgetDataModel):
+        if not isinstance(value := model.value, str):
+            value = str(value)
+        self._editor.set_value(value)
+        self._saved_value = value
+        self._model_type = model.type
+        if (ext := model.extension_default) is not None:
+            self._extension_default = ext
+        self._render(value)
+
+    @validate_protocol
+    def to_model(self) -> WidgetDataModel:
+        return WidgetDataModel(
+            value=self._editor.value,
+            type=self.model_type(),
+            extension_default=self._extension_default,
+        )
+
+    @validate_protocol
+    def model_type(self) -> str:
+        return self._model_type
+
+    @validate_protocol
+    def size_hint(self) -> tuple[int, int]:
+        return svg_size_hint(self._rendered)
+
+    @validate_protocol
+    def control_widget(self) -> WebPreviewControl:
+        return self._control
+
+    @validate_protocol
+    def is_modified(self) -> bool:
+        return self._editor.value != self._saved_value
+
+    @validate_protocol
+    def set_modified(self, value: bool) -> None:
+        if not value:
+            self._saved_value = self._editor.value
+
+    @validate_protocol
+    def is_editable(self) -> bool:
+        return self._editor.enabled
+
+    @validate_protocol
+    def set_editable(self, value: bool) -> None:
+        self._editor.set_enabled(value)
+
+    @validate_protocol
+    def theme_changed_callback(self, theme: Theme):
+        if theme.is_light_background():
+            self._code_theme = "basicLight"
+        else:
+            self._code_theme = "basicDark"
+        self._editor.set_theme(self._code_theme)
+
+    def is_valid(self) -> bool:
+        """True if the current text is a valid SVG document."""
+        return not self._invalid_label.visible
+
+    def _render(self, content: str) -> None:
+        try:
+            html = inline_svg(content, self._id_prefix, f".{self._scope_class}")
+        except ValueError as e:
+            # keep the last valid image
+            self._invalid_label._props["title"] = str(e)
+            self._invalid_label.update()
+            self._invalid_label.set_visibility(True)
+            return
+        self._rendered = content
+        self._canvas.set_content(html)
+        self._invalid_label.set_visibility(False)
+
+    def _set_view_mode(self, mode: str) -> None:
+        is_raw = mode == "Raw"
+        if not is_raw:
+            self._render(self._editor.value)
+        self._editor.set_visibility(is_raw)
+        self._preview.set_visibility(not is_raw)
+
+
+class WebPreviewControl(ui.element):
+    """Control widget to switch between the raw text and its preview."""
+
+    def __init__(
+        self,
+        callback: Callable[[str], None],
+        choices: Sequence[str] = ("Raw", "Preview"),
+    ):
         super().__init__("div")
         self.classes("himena-control")
         self._callback = callback
         with self:
             self._view_mode = ui.toggle(
-                ["Raw", "Markdown"], value="Markdown", on_change=self._on_change
+                list(choices), value=choices[-1], on_change=self._on_change
             )
         self._view_mode.props("dense no-caps unelevated size=sm").classes(
             "himena-control-toggle"
@@ -235,3 +379,8 @@ class WebMarkdownEditControl(ui.element):
     def _on_change(self, e: ValueChangeEventArguments) -> None:
         if e.value:
             self._callback(e.value)
+
+
+class WebMarkdownEditControl(WebPreviewControl):
+    def __init__(self, callback: Callable[[str], None]):
+        super().__init__(callback, choices=("Raw", "Markdown"))

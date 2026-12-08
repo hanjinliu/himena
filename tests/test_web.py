@@ -1390,6 +1390,141 @@ def test_markdown_edit(web_ui):
     assert not win.is_modified
 
 
+_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+    ' width="200" height="100">'
+    "<style>.st0 { fill: url(#g); }</style>"
+    '<defs><linearGradient id="g"/></defs>'
+    '<rect class="st0" width="200" height="100"/>'
+    '<use xlink:href="#g"/>'
+    "</svg>"
+)
+
+
+def test_svg_view(web_ui):
+    from himena_builtins.web.widgets import WebSvgView
+
+    win = web_ui.add_object(_SVG, type=StandardType.SVG, title="a.svg")
+    widget = win.widget
+    assert isinstance(widget, WebSvgView)
+    canvas = widget._canvas
+    html = canvas._props["innerHTML"]
+    assert canvas._props["sanitize"]
+    assert html.startswith("<svg ")
+    assert 'viewBox="0 0 200 100"' in html  # to be scaled to the window
+    # the IDs and the styles do not conflict with other images
+    prefix = widget._id_prefix
+    assert f'<linearGradient id="{prefix}g">' in html
+    assert f'xlink:href="#{prefix}g"' in html
+    assert f".{widget._scope_class} {{.st0 {{ fill: url(#{prefix}g); }}" in html
+    assert widget._scope_class in canvas.classes
+    other = web_ui.add_object(_SVG, type=StandardType.SVG).widget
+    assert other._id_prefix != prefix
+    assert other._scope_class != widget._scope_class
+
+    assert widget.is_valid()
+    assert widget._preview.visible and not widget._editor.visible
+    assert widget.size_hint() == (560, 280)
+    model = win.to_model()
+    assert model.value == _SVG
+    assert model.extension_default == ".svg"
+    assert not win.is_modified
+
+    control = widget.control_widget()
+    control.set_view_mode("Raw")
+    assert widget._editor.visible and not widget._preview.visible
+    widget._editor.set_value("<svg><circle r='1'")  # emulate editing in the browser
+    assert win.is_modified
+    control.set_view_mode("Preview")
+    # the last valid image is kept
+    assert not widget.is_valid()
+    assert widget._invalid_label.visible
+    assert widget._invalid_label._props["title"].startswith("Invalid SVG")
+    assert canvas._props["innerHTML"] == html
+    assert win.to_model().value == "<svg><circle r='1'"
+
+    new = '<svg viewBox="0 0 10 20"><circle r="1"/></svg>'
+    control.set_view_mode("Raw")
+    widget._editor.set_value(new)
+    control.set_view_mode("Preview")
+    assert widget.is_valid()
+    assert not widget._invalid_label.visible
+    assert canvas._props["innerHTML"] == (
+        '<svg viewBox="0 0 10 20"><circle r="1"></circle></svg>'
+    )
+    assert widget.size_hint() == (280, 560)
+    widget.set_modified(False)
+    assert not win.is_modified
+    widget.set_editable(False)
+    assert not widget.is_editable()
+
+
+def test_svg_view_registered(web_ui, tmp_path):
+    from himena_builtins.web.widgets import WebSvgView
+
+    path = tmp_path / "a.svg"
+    path.write_text(_SVG)
+    web_ui.read_file(path)
+    assert isinstance(web_ui.current_window.widget, WebSvgView)
+
+
+def test_inline_svg():
+    from himena_builtins.web.widgets._svg import inline_svg
+
+    svg = (
+        '<?xml version="1.0"?>\n'
+        '<!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]>\n'
+        '<svg xmlns="&ns;" xmlns:xlink="http://www.w3.org/1999/xlink"'
+        ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"'
+        ' width="72pt" height="36pt" onload="alert(1)">'
+        '<inkscape:namedview id="nv"/>'
+        '<clipPath id="c"><rect width="1" height="1"/></clipPath>'
+        "<g clip-path=\"url(#c)\" style=\"fill: url('#c')\" inkscape:label=\"x\">"
+        '<a href=" javascript:alert(1)"><text xml:space="preserve">a &lt; b</text></a>'
+        '<a href="https://example.com"><text>link</text></a>'
+        "</g><script>alert(1)</script>tail</svg>"
+    )
+    assert inline_svg(svg, "p-", ".s") == (
+        # entities are resolved, and the view box is added (pt to px)
+        '<svg width="72pt" height="36pt" viewBox="0 0 96 48">'
+        # the elements and attributes of unknown namespaces are removed
+        '<clipPath id="p-c"><rect width="1" height="1"></rect></clipPath>'
+        '<g clip-path="url(#p-c)" style="fill: url(#p-c)">'
+        # scripts are removed
+        '<a><text xml:space="preserve">a &lt; b</text></a>'
+        '<a href="https://example.com"><text>link</text></a>'
+        "</g>tail</svg>"
+    )
+    # the view box is kept as is
+    assert inline_svg('<svg viewBox="0,0,1,2" width="5"/>', "p-", ".s") == (
+        '<svg viewBox="0,0,1,2" width="5"></svg>'
+    )
+    with pytest.raises(ValueError):
+        inline_svg("<svg>", "p-", ".s")
+    with pytest.raises(ValueError):
+        inline_svg("<html></html>", "p-", ".s")
+
+
+@pytest.mark.parametrize(
+    "css, scoped",
+    [
+        ("rect {fill: red}", ".s {rect {fill: red}\n}"),
+        ("/* a { } */ a, b > c {x: 1}", ".s { a, b > c {x: 1}\n}"),
+        ("a {content: '}'} b {x: 1}", ".s {a {content: '}'} b {x: 1}\n}"),
+        ("@media print { a {x: 1} }", ".s {@media print { a {x: 1} }\n}"),
+        # the rules for the whole page are removed
+        ("@import url(x.css); a {x: 1}", ".s { a {x: 1}\n}"),
+        # the rules that cannot be nested are left at the top level
+        ("@font-face {font-family: f} a {x: 1}", "@font-face {font-family: f}.s { a {x: 1}\n}"),
+        ("", ""),
+    ],
+)
+def test_scope_css(css, scoped):
+    from himena_builtins.web.widgets._svg import scope_css
+
+    assert scope_css(css, ".s") == scoped
+
+
 def test_json_edit(web_ui):
     import json
 
@@ -2285,6 +2420,340 @@ def test_excel_drag_and_drop(web_ui):
     asyncio.run(manager.drop({"kind": "newtab"}))
     assert len(web_ui.tabs) == 2
     assert web_ui.tabs[1][0].to_model().value.tolist() == [["1", "2"]]
+
+
+def _lazy_text(calls: list, text: str, title: str):
+    def _load():
+        calls.append(title)
+        return WidgetDataModel(value=text, type=StandardType.TEXT, title=title)
+
+    return WidgetDataModel(value=_load, type=StandardType.LAZY, title=title)
+
+
+def test_model_stack(web_ui):
+    from himena_builtins.web.widgets import WebModelStack, WebSpreadsheet, WebTextEdit
+
+    calls = []
+    models = [
+        WidgetDataModel(value="abc", type=StandardType.TEXT, title="a.txt"),
+        WidgetDataModel(value=[["1", "2"]], type=StandardType.TABLE, title="t"),
+        _lazy_text(calls, "lazy text", "lazy.txt"),
+    ]
+    win = web_ui.add_object(models, type=StandardType.MODELS, title="stack")
+    stack = win.widget
+    assert isinstance(stack, WebModelStack)
+    assert stack.names() == ["a.txt", "t", "lazy.txt"]
+    assert stack.current_index() == 0
+    assert isinstance(stack.current_widget(), WebTextEdit)
+    # the widgets are created when they are shown
+    assert stack.items[1].widget is None
+    assert [item.type_label.text for item in stack.items] == ["text", "table", ""]
+    assert "Type: (not loaded yet)" in stack.items[2].row._props["title"]
+    # the control widget of the current item is in the control widget of the stack
+    item0 = stack.items[0]
+    assert item0.control.parent_slot.parent is stack.control_widget()
+    assert item0.control.visible
+
+    stack.set_current_index(1)
+    assert isinstance(stack.current_widget(), WebSpreadsheet)
+    assert not item0.front.visible and not item0.control.visible
+    assert stack.items[1].front.visible
+
+    # a lazy item is loaded when it is shown ...
+    stack.set_current_index(2)
+    assert calls == ["lazy.txt"]
+    assert stack.current_widget().to_model().value == "lazy text"
+    assert stack.items[2].type_label.text == "text"
+    # ... and discarded when another item is shown
+    stack.set_current_index(0)
+    assert stack.items[2].widget is None
+    stack.set_current_index(2)
+    assert calls == ["lazy.txt"] * 2
+    # ... unless it is modified
+    stack.current_widget()._editor.value = "edited"
+    stack.set_current_index(0)
+    assert stack.items[2].widget is not None
+    stack.set_current_index(2)
+    assert calls == ["lazy.txt"] * 2
+
+    stack.rename_item(1, "table")
+    model = win.to_model()
+    assert model.type == StandardType.MODELS
+    assert model.extension_default == ".zip"
+    assert [m.title for m in model.value] == ["a.txt", "table", "lazy.txt"]
+    assert [m.type for m in model.value] == ["text", "table", "text"]
+    assert model.value[2].value == "edited"
+
+    stack.remove_item(2)  # the current item
+    assert stack.names() == ["a.txt", "table"]
+    assert stack.current_index() == 1
+    stack.remove_item(1)
+    stack.remove_item(0)
+    assert stack.current_index() == -1
+    assert stack._hint.visible
+    assert "No items" in stack._hint.text
+    assert not stack._save_btn.enabled
+
+    # a model is added when dropped to the window
+    stack.dropped_callback(WidgetDataModel(value="x", type=StandardType.TEXT, title="x"))
+    assert stack.names() == ["x"]
+    assert stack.current_index() == 0
+    assert not stack._hint.visible
+
+    # nested model stack
+    inner = WidgetDataModel(value=models[:1], type=StandardType.MODELS, title="inner")
+    stack.update_model(WidgetDataModel(value={"in": inner}, type=StandardType.MODELS))
+    assert stack.names() == ["in"]
+    assert isinstance(stack.current_widget(), WebModelStack)
+    assert stack.current_widget().names() == ["a.txt"]
+
+    stack.set_editable(False)
+    assert not stack._delete_btn.enabled
+
+
+def test_model_stack_errors(web_ui):
+    def _fail():
+        raise OSError("cannot read")
+
+    lazy = WidgetDataModel(value=_fail, type=StandardType.LAZY, title="bad")
+    win = web_ui.add_object([lazy], type=StandardType.MODELS)
+    item = win.widget.items[0]
+    assert item.widget is None
+    assert "cannot read" in item.front.text
+    assert "OSError" in item.error
+
+
+def test_model_stack_list_keys(web_ui):
+    models = [
+        WidgetDataModel(value=str(i), type=StandardType.TEXT, title=f"m{i}")
+        for i in range(3)
+    ]
+    stack = web_ui.add_object(models, type=StandardType.MODELS).widget
+    _emit(stack._list, "keydown", "ArrowDown")
+    assert stack.current_index() == 1
+    _emit(stack._list, "keydown", "End")
+    assert stack.current_index() == 2
+    _emit(stack._list, "keydown", "ArrowDown")
+    assert stack.current_index() == 2
+    _emit(stack._list, "keydown", "Home")
+    assert stack.current_index() == 0
+
+    # Ctrl and Shift select multiple items
+    _emit(stack.items[2].row, "click", {"ctrlKey": True})
+    assert stack.selected_indices() == [0, 2]
+    assert stack.current_index() == 0
+    _emit(stack.items[2].row, "click", {"ctrlKey": True})
+    assert stack.selected_indices() == [0]
+    _emit(stack.items[1].row, "click", {"shiftKey": True})
+    assert stack.selected_indices() == [0, 1]
+    _emit(stack.items[2].row, "click", {})
+    assert stack.selected_indices() == [2]
+    assert stack.current_index() == 2
+
+
+def test_model_stack_save_and_delete(web_ui, tmp_path):
+    import asyncio
+
+    from himena.testing import choose_one_dialog_response, file_dialog_response
+
+    models = [
+        WidgetDataModel(value="abc", type=StandardType.TEXT, title="a.txt"),
+        WidgetDataModel(value="def", type=StandardType.TEXT, title="b.txt"),
+    ]
+    stack = web_ui.add_object(models, type=StandardType.MODELS).widget
+    item = stack.items[0]
+    item.widget._editor.value = "edited"
+    assert item.is_modified()
+
+    # canceled
+    with choose_one_dialog_response(web_ui, "Cancel"):
+        asyncio.run(stack._delete_item(item))
+    assert stack.names() == ["a.txt", "b.txt"]
+
+    # saved before deleted
+    path = tmp_path / "saved.txt"
+    with (
+        choose_one_dialog_response(web_ui, "Yes"),
+        file_dialog_response(web_ui, path),
+    ):
+        asyncio.run(stack._delete_item(item))
+    assert path.read_text() == "edited"
+    assert stack.names() == ["b.txt"]
+
+    # save the current item
+    path2 = tmp_path / "b.txt"
+    with file_dialog_response(web_ui, path2):
+        asyncio.run(stack._save_btn_clicked())
+    assert path2.read_text() == "def"
+
+    # not modified: deleted without asking
+    asyncio.run(stack._delete_btn_clicked())
+    assert stack.names() == []
+
+
+def test_model_stack_drag_and_drop(web_ui):
+    import asyncio
+
+    from himena.web._drag import ACCEPT_CLASS, drag_manager_for
+
+    backend = web_ui._backend_main_window
+    manager = drag_manager_for(backend._client)
+    calls = []
+    models = [
+        WidgetDataModel(value=[["1", "2"]], type=StandardType.TABLE, title="t"),
+        WidgetDataModel(value="abc", type=StandardType.TEXT, title="a.txt"),
+        _lazy_text(calls, "lazy text", "lazy.txt"),
+    ]
+    win = web_ui.add_object(models, type=StandardType.MODELS, title="stack")
+    stack = win.widget
+
+    # drag one item to the empty space of the tab
+    source = stack._drag_source(stack.items[0])
+    assert source.type == StandardType.TABLE
+    assert stack._drag_source(stack.items[2]).type is None  # not loaded yet
+    manager.start(source)
+    asyncio.run(manager.drop({"kind": "area", "x": 300, "y": 200}))
+    new_win = web_ui.current_window
+    assert new_win is not win
+    assert new_win.title == "t"
+    assert new_win.to_model().value.tolist() == [["1", "2"]]
+    steps = new_win.to_model().workflow.steps
+    assert steps[-1].command_id == "builtins:QModelStack:choose-one"
+
+    # drag the selected items to a new tab
+    stack._selected = stack.items[1:]
+    source = stack._drag_source(stack.items[2])
+    assert source.type == StandardType.MODELS
+    manager.start(source)
+    asyncio.run(manager.drop({"kind": "newtab"}))
+    dropped = web_ui.tabs[1][0]
+    assert dropped.model_type() == StandardType.MODELS
+    assert dropped.widget.names() == ["a.txt", "lazy.txt"]
+    assert "lazy.txt" in calls  # loaded to be dragged
+
+    # drop a window to the stack
+    text_win = web_ui.tabs[0].add_data_model(
+        WidgetDataModel(value="new", type=StandardType.TEXT, title="new.txt")
+    )
+    backend._on_window_drag_started(backend._sub_for(text_win._frontend_widget()))
+    frame = backend._sub_for(win._frontend_widget()).frame
+    assert ACCEPT_CLASS in frame.classes
+    asyncio.run(manager.drop({"kind": "element", "id": frame.id}))
+    assert stack.names() == ["t", "a.txt", "lazy.txt", "new.txt"]
+    assert stack.current_index() == 3
+    assert stack.current_widget().to_model().value == "new"
+
+
+def test_model_stack_drop_to_inner_widget(web_ui):
+    import asyncio
+
+    from himena.web._drag import ACCEPT_CLASS, drag_manager_for
+
+    backend = web_ui._backend_main_window
+    manager = drag_manager_for(backend._client)
+    book = WidgetDataModel(value={"a": [["1"]]}, type=StandardType.EXCEL, title="book")
+    win = web_ui.add_object([book], type=StandardType.MODELS, title="stack")
+    stack = win.widget
+    table = web_ui.add_object([["5", "6"]], type=StandardType.TABLE, title="t")
+
+    backend._on_window_drag_started(backend._sub_for(table._frontend_widget()))
+    # the Excel editor in the stack accepts the table
+    assert ACCEPT_CLASS in stack._content.classes
+    asyncio.run(manager.drop({"kind": "element", "id": stack._content.id}))
+    assert stack.current_widget().sheet_names() == ["a", "t"]
+    assert stack.names() == ["book"]  # not added as an item
+    assert not table.is_alive  # input is deleted
+
+    # the text editor does not accept anything
+    text = web_ui.add_object("x", type=StandardType.TEXT)
+    stack.dropped_callback(WidgetDataModel(value="y", type=StandardType.TEXT))
+    backend._on_window_drag_started(backend._sub_for(text._frontend_widget()))
+    assert ACCEPT_CLASS not in stack._content.classes
+    manager.clear()
+
+
+def test_read_folder_as_model_stack(web_ui, tmp_path):
+    from himena_builtins.web.widgets import WebModelStack
+
+    folder = tmp_path / "folder"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "a.txt").write_text("A")
+    (folder / "b.txt").write_text("B")
+    web_ui.read_file(folder)
+    stack = web_ui.current_window.widget
+    assert isinstance(stack, WebModelStack)
+    assert stack.names() == ["sub", "a.txt", "b.txt"]
+    assert all(item.is_lazy for item in stack.items)
+    stack.set_current_index(1)
+    assert stack.current_widget().to_model().value == "A"
+
+
+def test_reader_not_found(web_ui, tmp_path):
+    import asyncio
+
+    from himena_builtins.web.widgets import WebReaderNotFound, WebTextEdit
+
+    path = tmp_path / "data.aaa"
+    path.write_bytes(b"line 1\nline 2\n")
+    web_ui.read_file(path)
+    win = web_ui.current_window
+    widget = win.widget
+    assert isinstance(widget, WebReaderNotFound)
+    assert win.model_type() == StandardType.READER_NOT_FOUND
+    assert win.to_model().value == path
+    assert widget._title.text == "data.aaa"
+    assert "'.aaa'" in widget._message.text
+    infos = [label.text for label in widget._info]
+    assert infos[:4] == ["Folder", str(tmp_path), "Size", "14 B"]
+    assert widget.preview_text == "line 1\nline 2"
+    assert "text" in widget._preview_title.text
+    assert widget._open_btn.enabled
+
+    asyncio.run(widget._open_as_text())
+    assert not win.is_alive
+    new_win = web_ui.current_window
+    assert isinstance(new_win.widget, WebTextEdit)
+    assert new_win.to_model().value == "line 1\nline 2\n"
+    assert new_win.to_model().extension_default == ".aaa"
+
+
+def test_reader_not_found_preview(web_ui, tmp_path):
+    from himena_builtins.web.widgets.reader_not_found import PREVIEW_BYTES
+
+    binary = tmp_path / "data.bin"
+    binary.write_bytes(bytes(range(20)))
+    web_ui.read_file(binary)
+    widget = web_ui.current_window.widget
+    assert widget.preview_text.splitlines() == [
+        "00000000  00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f  |................|",
+        "00000010  10 11 12 13                                      |....|",
+    ]
+    assert "binary" in widget._preview_title.text
+
+    # only the beginning of a long file is shown
+    long = tmp_path / "long.aaa"
+    long.write_text("".join(f"line {i}\n" for i in range(PREVIEW_BYTES)))
+    web_ui.read_file(long)
+    lines = web_ui.current_window.widget.preview_text.splitlines()
+    assert lines[0] == "line 0"
+    assert lines[-1] == "..."
+    assert len(lines) == 41
+
+    empty = tmp_path / "empty.aaa"
+    empty.write_text("")
+    web_ui.read_file(empty)
+    widget = web_ui.current_window.widget
+    assert not widget._preview.visible
+    assert widget._preview_title.text == "The file is empty."
+
+    # multiple files
+    widget.update_model(
+        WidgetDataModel(value=[binary, long], type=StandardType.READER_NOT_FOUND)
+    )
+    assert widget._title.text == "2 files"
+    assert widget.preview_text == "data.bin\nlong.aaa"
+    assert not widget._open_btn.enabled
+    assert widget.to_model().value == [binary, long]
 
 
 def test_drag_windows(web_ui):

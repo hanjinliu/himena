@@ -310,3 +310,44 @@ def test_standalone_app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with profile.patch_user_data_dir(profile._default_user_data_dir()):
         assert profile.profile_dir() == expected / "profiles"
         assert plugin_data_dir("myplugin") == expected / "plugins" / "myplugin"
+
+
+@pytest.mark.parametrize(
+    "svg, size",
+    [
+        ('<svg width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6"/>', (614, 461)),
+        ('<svg viewBox="0,0,100,50"/>', (560, 280)),  # no width and height
+        ('<svg width="2cm" height="100%" viewBox="0 0 300 300"/>', (300, 300)),
+        ('<svg width="2000" height="100"/>', (720, 36)),
+        ('<svg width="100%"/>', (280, 280)),
+        ("<svg", (280, 280)),
+        ("", (280, 280)),
+    ],
+)
+def test_svg_size_hint(svg: str, size: tuple[int, int]):
+    from himena_builtins._text_utils import svg_size_hint
+
+    assert svg_size_hint(svg) == size
+
+
+@pytest.mark.parametrize(
+    "length, px",
+    [
+        ("12", 12.0),
+        ("1.5e1px", 15.0),
+        ("72pt", 96.0),
+        (".5in", 48.0),
+        (" 1 cm ", 96 / 2.54),
+        ("3em", None),
+        ("50%", None),
+        ("abc", None),
+        (None, None),
+    ],
+)
+def test_svg_length_to_px(length, px):
+    from himena_builtins._text_utils import svg_length_to_px
+
+    if px is None:
+        assert svg_length_to_px(length) is None
+    else:
+        assert svg_length_to_px(length) == pytest.approx(px)

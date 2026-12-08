@@ -1432,6 +1432,60 @@ body {
   font-size: 1.1em;
 }
 
+/* ---------------- SVG viewer ---------------- */
+
+.himena-svg-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-svg-view .himena-svg-raw {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+}
+
+.himena-svg-preview {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* checkered background to show the transparent parts */
+  background-image: repeating-conic-gradient(
+    rgba(128, 128, 128, 0.35) 0% 25%,
+    transparent 0% 50%
+  );
+  background-size: 40px 40px;
+}
+
+.himena-svg-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* fit to the window (the view box is kept by the "preserveAspectRatio" of the SVG) */
+.himena-svg-canvas > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.himena-svg-invalid {
+  position: absolute;
+  left: 4px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: #e53935;
+  background-color: var(--himena-background);
+  border-radius: 3px;
+}
+
 .himena-control-button {
   min-width: 22px;
   min-height: 22px;
@@ -1951,6 +2005,208 @@ body.himena-model-dragging * {
   display: flex;
   align-items: center;
   white-space: nowrap;
+}
+
+/* ---------------- model stack ---------------- */
+
+.himena-model-stack {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.himena-model-stack-splitter {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.himena-model-stack-splitter > .q-splitter__before,
+.himena-model-stack-splitter > .q-splitter__after {
+  overflow: hidden;
+}
+
+.himena-model-stack-splitter > .q-splitter__separator {
+  background-color: var(--himena-foreground-dim);
+}
+
+.himena-model-stack-side {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.himena-model-stack-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+  font-size: 12px;
+}
+
+.himena-model-stack-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 6px;
+  cursor: pointer;
+  user-select: none;
+  border-left: 2px solid transparent;
+}
+
+.himena-model-stack-item:hover {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-model-stack-item.himena-model-stack-selected {
+  background-color: var(--himena-highlight-dim);
+}
+
+.himena-model-stack-item.himena-model-stack-current {
+  background-color: var(--himena-highlight-strong);
+  border-left-color: var(--himena-base-color);
+}
+
+.himena-model-stack-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.himena-model-stack-type {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-model-stack-buttons {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  border-top: 1px solid var(--himena-foreground-dim);
+}
+
+.himena-model-stack-content {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.himena-model-stack-content > .himena-model-stack-widget {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.himena-model-stack-hint {
+  margin: auto;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-model-stack-error {
+  padding: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  color: #e53935;
+}
+
+.himena-model-stack-control {
+  flex-wrap: nowrap;
+}
+
+/* ---------------- reader not found ---------------- */
+
+.himena-reader-not-found {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.himena-rnf-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.himena-rnf-icon {
+  font-size: 32px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-rnf-heading {
+  min-width: 0;
+}
+
+.himena-rnf-title {
+  font-size: 14px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.himena-rnf-message {
+  color: var(--himena-foreground-dim);
+}
+
+.himena-rnf-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
+  row-gap: 2px;
+}
+
+.himena-rnf-key {
+  color: var(--himena-foreground-dim);
+}
+
+.himena-rnf-value {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.himena-rnf-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.himena-rnf-preview-title {
+  margin-top: 4px;
+  color: var(--himena-foreground-dim);
+}
+
+.himena-rnf-preview {
+  flex: 1 1 auto;
+  min-height: 3em;
+  margin: 0;
+  padding: 4px 6px;
+  overflow: auto;
+  white-space: pre;
+  font-family: Consolas, Menlo, "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  border: 1px solid var(--himena-foreground-dim);
+  border-radius: 3px;
+  background-color: var(--himena-background-dim);
+  user-select: text;
 }
 
 /* ---------------- web page viewer ---------------- */
