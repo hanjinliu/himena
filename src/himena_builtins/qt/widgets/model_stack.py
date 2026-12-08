@@ -1,26 +1,28 @@
 from __future__ import annotations
 
-from pathlib import Path
-import logging
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable
 import weakref
 from qtpy import QtWidgets as QtW, QtCore
-from himena.plugins import validate_protocol, _checker, register_hidden_function
+from himena.plugins import validate_protocol, _checker
 from himena.qt._utils import get_main_window, split_widget_and_interface
-from himena.types import DropResult, Parametric, Size, WidgetDataModel
+from himena.types import DropResult, Size, WidgetDataModel
 from himena.consts import StandardType
-from himena._utils import unwrap_lazy_model
 from himena.workflow import ProgrammaticMethod
+from himena_builtins._model_stack_commands import (
+    CMD_CHOOSE_ONE,
+    CMD_SELECT_MODELS,
+    exec_lazy_loading as _exec_lazy_loading,
+    named_models,
+)
 from himena_builtins.qt.widgets._splitter import QSplitterHandle
 from himena.qt import drag_command
-from himena import _drag
+from himena import _drag, io_utils
 from himena_builtins.qt.widgets._dragarea import QDraggableArea
 
 if TYPE_CHECKING:
     from himena.widgets import MainWindow
     from himena.style import Theme
 
-_LOGGER = logging.getLogger(__name__)
 _WIDGET_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _MODEL_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 
@@ -105,32 +107,7 @@ class QModelStack(QtW.QSplitter):
 
     @validate_protocol
     def update_model(self, model: WidgetDataModel):
-        value = model.value
-        name_model_list: list[tuple[str, WidgetDataModel]] = []
-        if isinstance(value, Sequence):
-            for each in value:
-                if isinstance(each, WidgetDataModel):
-                    name_model_list.append((each.title, each))
-                elif (
-                    isinstance(each, Sequence)
-                    and len(each) == 2
-                    and isinstance(each[1], WidgetDataModel)
-                ):
-                    name_model_list.append((str(each[0]), each[1]))
-                else:
-                    raise TypeError(
-                        f"Expected a WidgetDataModel or (name, WidgetDataModel), got "
-                        f"{type(each)}"
-                    )
-        elif isinstance(value, Mapping):
-            for key, each in value.items():
-                if not isinstance(each, WidgetDataModel):
-                    raise TypeError(
-                        f"Expected WidgetDataModel as the values, got {type(each)}"
-                    )
-                name_model_list.append((key, each))
-        else:
-            raise TypeError(f"Expected Sequence or Mapping, got {type(value)}")
+        name_model_list = named_models(model.value)
 
         # clear the stack
         while w := self._widget_stack.currentWidget():
@@ -292,12 +269,16 @@ class QModelStack(QtW.QSplitter):
         if widget := self._widget_stack.current_interface():
             model = widget.to_model()
             assert isinstance(model, WidgetDataModel)
-            return self._ui.exec_file_dialog(
+            if save_path := self._ui.exec_file_dialog(
                 "w",
                 extension_default=model.extension_default,
                 allowed_extensions=model.extensions,
                 caption="Save model to ...",
-            )
+            ):
+                io_utils.write(model, save_path)
+                if hasattr(widget, "set_modified"):
+                    widget.set_modified(False)
+                return True
         return False
 
     def _delete_current(self):
@@ -427,7 +408,7 @@ class QModelListWidget(QtW.QListWidget):
                 model_type = None
             return drag_command(
                 source=self,
-                command_id="builtins:QModelStack:choose-one",
+                command_id=CMD_CHOOSE_ONE,
                 type=model_type,
                 with_params={"index": self.row(items[0])},
                 desc=desc,
@@ -436,7 +417,7 @@ class QModelListWidget(QtW.QListWidget):
         else:
             return drag_command(
                 source=self,
-                command_id="builtins:QModelStack:select-models",
+                command_id=CMD_SELECT_MODELS,
                 type=self._model_stack_ref().model_type(),
                 with_params={"index": [self.row(item) for item in items]},
                 desc=desc,
@@ -507,43 +488,6 @@ class QStackedModelWidget(QtW.QStackedWidget):
 
 class QStackedControlWidget(QtW.QStackedWidget):
     pass
-
-
-@register_hidden_function(command_id="builtins:QModelStack:choose-one")
-def _choose_one(model: WidgetDataModel) -> Parametric:
-    """Choose one model from the list."""
-
-    def run(index: int) -> WidgetDataModel:
-        return model.value[index]
-
-    return run
-
-
-@register_hidden_function(command_id="builtins:QModelStack:select-models")
-def _select_models(model: WidgetDataModel) -> Parametric:
-    """Select models from the list."""
-
-    def run(index: Sequence[int]) -> WidgetDataModel:
-        return WidgetDataModel(
-            value=[model.value[i] for i in index],
-            type=StandardType.MODELS,
-            title=model.title,
-        )
-
-    return run
-
-
-def _exec_lazy_loading(model: WidgetDataModel) -> WidgetDataModel:
-    """Run the pending lazy loading."""
-    _LOGGER.info("Lazy loading of: %r", model)
-    path = model.source
-    model = unwrap_lazy_model(model)
-    # determine the title
-    if isinstance(path, Path):
-        model.title = path.name
-    else:
-        model.title = "File Group"
-    return model
 
 
 def _make_tooltip(name: str, model: WidgetDataModel) -> str:

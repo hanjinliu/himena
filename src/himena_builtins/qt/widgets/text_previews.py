@@ -1,6 +1,5 @@
 from __future__ import annotations
 from functools import cache
-from xml.etree import ElementTree
 
 from qtpy import QtWidgets as QtW, QtCore, QtGui
 
@@ -9,6 +8,7 @@ from himena.plugins._checker import validate_protocol
 from himena.standards.model_meta import TextMeta
 from himena.types import WidgetDataModel
 from himena.qt.magicgui import ToggleButtons
+from himena_builtins._text_utils import svg_size_hint
 from himena_builtins.qt.widgets._shared import spacer_widget
 from himena_builtins.qt.widgets._text_base import QMainTextEdit
 
@@ -99,17 +99,7 @@ class QSvgView(QtW.QStackedWidget):
 
     @validate_protocol
     def size_hint(self) -> tuple[int, int]:
-        if content := self._svg_canvas._svg_content:
-            et = ElementTree.fromstring(content)
-            width = _size_string_to_int(et.get("width"))
-            height = _size_string_to_int(et.get("height"))
-            viewbox = et.get("viewBox")
-            if width and height:
-                return _zoom_if_needed(width, height)
-            elif viewbox:
-                _, _, width, height = viewbox.split()
-                return _zoom_if_needed(int(width), int(height))
-        return 280, 280
+        return svg_size_hint(self._svg_canvas._svg_content)
 
     @validate_protocol
     def control_widget(self) -> QMarkdownEditControl:
@@ -146,42 +136,6 @@ def ichimatsu_brush() -> QtGui.QBrush:
 
     brush.setTexture(pixmap)
     return brush
-
-
-def _size_string_to_int(size_str: str) -> int | None:
-    """Convert a size string like '100px' or '10cm' to an integer in pixels."""
-    if _is_float(size_str):
-        return int(float(size_str))
-    elif size_str.endswith("px"):
-        return int(float(size_str[:-2]))
-    elif size_str.endswith("cm"):
-        return int(float(size_str[:-2]) * 96 / 2.54)  # 96 DPI
-    elif size_str.endswith("mm"):
-        return int(float(size_str[:-2]) * 96 / 25.4)  # 96 DPI
-    elif size_str.endswith("in"):
-        return int(float(size_str[:-2]) * 96)  # 96 DPI
-    else:
-        return None
-
-
-def _is_float(s: str) -> bool:
-    """Check if the string can be converted to a float."""
-    try:
-        float(s)
-        return True
-    except ValueError:
-        return False
-
-
-def _zoom_if_needed(width: int, height: int) -> tuple[int, int]:
-    """Zoom the SVG view by a factor if it's too small."""
-    if width < 280 or height < 280:
-        factor = max(280 / width, 280 / height)
-        width, height = int(width * factor), int(height * factor)
-    if width > 720 or height > 720:
-        factor = min(720 / width, 720 / height)
-        width, height = int(width * factor), int(height * factor)
-    return width, height
 
 
 class QMarkdownEdit(QtW.QStackedWidget):
