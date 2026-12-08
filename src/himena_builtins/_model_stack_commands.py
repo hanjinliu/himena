@@ -2,12 +2,16 @@
 
 import logging
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, TYPE_CHECKING
 
+from himena import io_utils
 from himena._utils import unwrap_lazy_model
 from himena.consts import StandardType
 from himena.plugins import register_hidden_function
 from himena.types import Parametric, WidgetDataModel
+
+if TYPE_CHECKING:
+    from himena.widgets import MainWindow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,3 +89,17 @@ def exec_lazy_loading(model: WidgetDataModel) -> WidgetDataModel:
     else:
         model.title = "File Group"
     return model
+
+
+def save_current_model(ui: "MainWindow", widget, model: WidgetDataModel) -> bool:
+    if save_path := ui.exec_file_dialog(
+        "w",
+        extension_default=model.extension_default,
+        allowed_extensions=model.extensions,
+        caption="Save model to ...",
+    ):
+        io_utils.write(model, save_path)
+        if hasattr(widget, "set_modified"):
+            widget.set_modified(False)
+        return True
+    return False

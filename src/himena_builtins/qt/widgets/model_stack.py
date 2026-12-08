@@ -13,10 +13,11 @@ from himena_builtins._model_stack_commands import (
     CMD_SELECT_MODELS,
     exec_lazy_loading as _exec_lazy_loading,
     named_models,
+    save_current_model,
 )
 from himena_builtins.qt.widgets._splitter import QSplitterHandle
 from himena.qt import drag_command
-from himena import _drag, io_utils
+from himena import _drag
 from himena_builtins.qt.widgets._dragarea import QDraggableArea
 
 if TYPE_CHECKING:
@@ -269,16 +270,7 @@ class QModelStack(QtW.QSplitter):
         if widget := self._widget_stack.current_interface():
             model = widget.to_model()
             assert isinstance(model, WidgetDataModel)
-            if save_path := self._ui.exec_file_dialog(
-                "w",
-                extension_default=model.extension_default,
-                allowed_extensions=model.extensions,
-                caption="Save model to ...",
-            ):
-                io_utils.write(model, save_path)
-                if hasattr(widget, "set_modified"):
-                    widget.set_modified(False)
-                return True
+            return save_current_model(self._ui, widget, model)
         return False
 
     def _delete_current(self):

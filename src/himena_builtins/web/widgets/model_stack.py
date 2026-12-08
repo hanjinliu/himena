@@ -11,7 +11,6 @@ from nicegui import ui
 from nicegui.element import Element
 from nicegui.events import GenericEventArguments, ValueChangeEventArguments
 
-from himena import io_utils
 from himena.consts import StandardType
 from himena.plugins import _checker, validate_protocol
 from himena.types import DragDataModel, DropResult, Size, WidgetDataModel
@@ -30,6 +29,7 @@ from himena_builtins._model_stack_commands import (
     CMD_SELECT_MODELS,
     exec_lazy_loading,
     named_models,
+    save_current_model,
 )
 
 if TYPE_CHECKING:
@@ -486,19 +486,7 @@ class WebModelStack(ui.element):
         filename = Path(item.name).name
         if model.extension_default and not Path(filename).suffix:
             filename += model.extension_default
-        path = self._ui.exec_file_dialog(
-            "w",
-            extension_default=model.extension_default,
-            allowed_extensions=model.extensions,
-            caption="Save model to ...",
-            start_path=filename or None,
-        )
-        if path is None:
-            return False
-        io_utils.write(model, path)
-        if item.widget is not None and hasattr(item.widget, "set_modified"):
-            item.widget.set_modified(False)
-        return True
+        return save_current_model(self._ui, item.widget, model)
 
     async def _delete_item(self, item: StackItem) -> None:
         if not self._is_editable or item not in self._items:
