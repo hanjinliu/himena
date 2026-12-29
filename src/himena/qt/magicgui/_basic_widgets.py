@@ -41,6 +41,10 @@ _T = TypeVar("_T")
 
 
 class RangedLineEdit(LineEdit, Generic[_T]):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     if TYPE_CHECKING:
         _widget: QBaseRangedStringWidget
 

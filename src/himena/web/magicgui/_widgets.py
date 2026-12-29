@@ -133,6 +133,10 @@ class _IntLineEdit(_NumberLineEdit):
 
 
 class _RangedLineEdit(ValueWidget):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     _backend_type: type[_NumberLineEdit] = _NumberLineEdit
 
     def __init__(self, value=Undefined, min=Undefined, max=Undefined, **kwargs):
@@ -437,6 +441,8 @@ class SubWindowListDrop(CategoricalWidget):
     """Choose windows of the main window (the drop list in the Qt backend)."""
 
     _allow_multiple = True
+    # No selection is `[]`, not `None`, unlike the other categorical widgets
+    supports_none = False
 
     def __init__(self, value=Undefined, *, types=None, layout=None, **kwargs):
         self._types = _norm_types(types)
@@ -621,6 +627,10 @@ _MULTI_FILE_SEPARATOR = ";"
 
 class FileEdit(ValuedContainerWidget["Path | list[Path] | None"]):
     """Enter a path, or choose one in the file dialog of himena."""
+
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
 
     def __init__(
         self,

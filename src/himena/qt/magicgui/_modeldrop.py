@@ -96,6 +96,10 @@ class _ModelDropValueWidget(ValueWidget[_W]):
 
 
 class ModelDrop(_ModelDropValueWidget[WidgetDataModel]):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     def __init__(self, value=Undefined, **kwargs):
         super().__init__(QMagicguiModelDrop, value=value, **kwargs)
 
@@ -107,6 +111,10 @@ class ModelDrop(_ModelDropValueWidget[WidgetDataModel]):
 
 
 class SubWindowDrop(_ModelDropValueWidget[SubWindow]):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     def __init__(self, value=Undefined, **kwargs):
         super().__init__(QMagicguiSubWindowDrop, value=value, **kwargs)
 
