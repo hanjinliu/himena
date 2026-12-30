@@ -139,10 +139,10 @@ class FileEdit(ValueWidget["Path | list[Path]"]):
     ):
         app = use_app()
         assert app.native
+        kwargs["widget_type"] = QBaseFileEdit
         ValueWidget.__init__(
             self,
             value=value,
-            widget_type=QBaseFileEdit,
             backend_kwargs={"mode": mode, "filter": filter},
             **kwargs,
         )

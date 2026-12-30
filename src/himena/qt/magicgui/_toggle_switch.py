@@ -10,8 +10,8 @@ class ToggleSwitch(ButtonWidget):
     """A toggle switch widget behaves like a check box."""
 
     def __init__(self, **kwargs):
+        kwargs["widget_type"] = QBaseButtonWidget
         super().__init__(
-            widget_type=QBaseButtonWidget,
             backend_kwargs={"qwidg": QToggleSwitch},
             **kwargs,
         )

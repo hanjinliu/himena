@@ -1019,6 +1019,14 @@ class Container(NiceGUIWidget, protocols.ContainerProtocol):
 # ------------------------------------------------------------------------------
 
 
+def keep_natural_width(native: Element) -> None:
+    """Don't let the element grow in a horizontal container.
+
+    This function is used by `OptionalEdit` of magicgui>=0.11.
+    """
+    native.style("flex: 0 0 auto")
+
+
 def get_text_width(text: str) -> int:
     """Estimate the width of the text in pixels (13px sans-serif font)."""
     plain = re.sub(r"<[^>]+>", "", text)

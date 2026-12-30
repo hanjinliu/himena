@@ -1002,6 +1002,43 @@ def test_magicgui_supports_none(web_ui, tmp_path):
     assert not ModelListDrop.supports_none
 
 
+def test_magicgui_optional_edit(web_ui):
+    from cmap import Color, Colormap
+    from magicgui import widgets as mgw
+
+    from himena.web.magicgui import NumericDTypeEdit, get_type_map, use_nicegui_app
+    from himena.widgets import SubWindow
+
+    if not hasattr(mgw, "OptionalEdit"):
+        pytest.skip("magicgui<0.11 has no OptionalEdit")
+
+    win = web_ui.add_object("abc", type=StandardType.TEXT)
+    with web_ui._backend_main_window._in_staging(), use_nicegui_app():
+        for annotation, options, value in [
+            (bool, {}, True),
+            (str, {}, "a"),
+            (Color, {}, Color("red")),
+            (Colormap, {}, Colormap("viridis")),
+            (list[int], {}, [1, 2]),
+            (list[float], {}, [1.0, 2.5]),
+            (tuple[int, int], {}, (1, 2)),
+            (str, {"widget_type": NumericDTypeEdit}, "int8"),
+            (list[SubWindow], {}, [win]),
+        ]:
+            widget = get_type_map().create_widget(
+                value=None, annotation=annotation | None, options=options
+            )
+            assert type(widget) is mgw.OptionalEdit
+            assert widget.value is None
+            assert not widget.inner.enabled
+            widget.value = value
+            assert widget.value == value
+            assert widget.inner.enabled
+            widget.value = None
+            assert widget.value is None
+            assert widget.none_checkbox.native._style["flex"] == "0 0 auto"
+
+
 def test_magicgui_himena_widgets(web_ui, tmp_path):
     from cmap import Color, Colormap
     from magicgui import widgets as mgw

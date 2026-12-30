@@ -41,9 +41,8 @@ _T = TypeVar("_T")
 
 
 class RangedLineEdit(LineEdit, Generic[_T]):
-    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
-    # `OptionalEdit` (older magicgui ignores this attribute)
     supports_none = True
+    _backend_type: type[QBaseRangedStringWidget]
 
     if TYPE_CHECKING:
         _widget: QBaseRangedStringWidget
@@ -53,17 +52,12 @@ class RangedLineEdit(LineEdit, Generic[_T]):
         value=Undefined,
         min=Undefined,
         max=Undefined,
-        widget_type=None,
         **kwargs,
     ):
         app = use_app()
         assert app.native
-        ValueWidget.__init__(
-            self,
-            value=value,
-            widget_type=widget_type,
-            **kwargs,
-        )
+        kwargs["widget_type"] = self._backend_type
+        ValueWidget.__init__(self, value=value, **kwargs)
         if min is not Undefined:
             self.min = min
         if max is not Undefined:
@@ -109,20 +103,7 @@ class QIntEdit(QBaseRangedStringWidget):
 class IntEdit(RangedLineEdit):
     """Line edit for integer values."""
 
-    def __init__(
-        self,
-        value=Undefined,
-        min=Undefined,
-        max=Undefined,
-        **kwargs,
-    ):
-        super().__init__(
-            value=value,
-            min=min,
-            max=max,
-            widget_type=QIntEdit,
-            **kwargs,
-        )
+    _backend_type = QIntEdit
 
     def get_value(self) -> int:
         val = super().get_value()
@@ -154,20 +135,7 @@ class QFloatEdit(QBaseRangedStringWidget):
 
 
 class FloatEdit(RangedLineEdit):
-    def __init__(
-        self,
-        value=Undefined,
-        min=Undefined,
-        max=Undefined,
-        **kwargs,
-    ):
-        super().__init__(
-            value=value,
-            min=min,
-            max=max,
-            widget_type=QFloatEdit,
-            **kwargs,
-        )
+    _backend_type = QFloatEdit
 
     def get_value(self) -> float:
         val = super().get_value()
