@@ -35,12 +35,8 @@ class ColorEdit(ValueWidget[Color]):
         app = use_app()
         assert app.native
 
-        ValueWidget.__init__(
-            self,
-            value=value,
-            widget_type=_QColorEdit,
-            **kwargs,
-        )
+        kwargs["widget_type"] = _QColorEdit
+        ValueWidget.__init__(self, value=value, **kwargs)
 
 
 class _ColormapEdit(QBaseValueWidget):
@@ -83,10 +79,10 @@ class ColormapEdit(ValueWidget[Colormap]):
             backend_kwargs = {"defaults": defaults}
         else:
             backend_kwargs = {}
+        kwargs["widget_type"] = _ColormapEdit
         ValueWidget.__init__(
             self,
             value=value,
-            widget_type=_ColormapEdit,
             backend_kwargs=backend_kwargs,
             **kwargs,
         )

@@ -12,6 +12,10 @@ SelectionType = tuple[tuple[int, int], tuple[int, int]]
 
 
 class SelectionEdit(ValuedContainerWidget[SelectionType]):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     def __init__(
         self,
         value=Undefined,

@@ -192,6 +192,8 @@ class QModelDrop(QModelDropBase):
     def set_model(self, value: WidgetDataModel | uuid.UUID | None):
         # NOTE: do not rename this method.
         if value is None:
+            self._data_model = None
+            self._target_id = None
             self._label.setText("Drop here")
             self._label.setToolTip(_NONE_TOOLTIP)
             self._thumbnail.unset_pixmap()
@@ -201,6 +203,13 @@ class QModelDrop(QModelDropBase):
             self._data_model = value
             self._label.setText(f"✓ {value.value!r}")
             self._label.setToolTip(repr(value))
+
+    def set_subwindow(self, src: SubWindow | uuid.UUID | None):
+        # NOTE: do not rename this method.
+        if src is None:
+            self.set_model(None)
+        else:
+            super().set_subwindow(src)
 
     def _drop_qsubwindow(self, win: QSubWindow):
         widget = win._widget

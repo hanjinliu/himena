@@ -126,6 +126,10 @@ class QBaseFileEdit(QBaseValueWidget):
 
 
 class FileEdit(ValueWidget["Path | list[Path]"]):
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
     def __init__(
         self,
         mode: FileDialogMode = FileDialogMode.EXISTING_FILE,
@@ -135,10 +139,10 @@ class FileEdit(ValueWidget["Path | list[Path]"]):
     ):
         app = use_app()
         assert app.native
+        kwargs["widget_type"] = QBaseFileEdit
         ValueWidget.__init__(
             self,
             value=value,
-            widget_type=QBaseFileEdit,
             backend_kwargs={"mode": mode, "filter": filter},
             **kwargs,
         )

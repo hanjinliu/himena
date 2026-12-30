@@ -73,9 +73,12 @@ class QMagicguiSubWindowDropList(QBaseValueWidget):
 
 
 class _ModelDropValueWidget(ValueWidget[_W]):
-    def __init__(self, widget_type, value=Undefined, **kwargs):
+    _backend_type: type[QBaseValueWidget]
+
+    def __init__(self, value=Undefined, **kwargs):
         app = use_app()
         assert app.native
+        kwargs["widget_type"] = self._backend_type
 
         if types := kwargs.pop("types", None):
             if isinstance(types, (list, tuple)):
@@ -89,15 +92,17 @@ class _ModelDropValueWidget(ValueWidget[_W]):
         ValueWidget.__init__(
             self,
             value=value,
-            widget_type=widget_type,
             backend_kwargs=backend_kwargs,
             **kwargs,
         )
 
 
 class ModelDrop(_ModelDropValueWidget[WidgetDataModel]):
-    def __init__(self, value=Undefined, **kwargs):
-        super().__init__(QMagicguiModelDrop, value=value, **kwargs)
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
+    _backend_type = QMagicguiModelDrop
 
     def get_value(self) -> WidgetDataModel:
         out = super().get_value()
@@ -107,8 +112,11 @@ class ModelDrop(_ModelDropValueWidget[WidgetDataModel]):
 
 
 class SubWindowDrop(_ModelDropValueWidget[SubWindow]):
-    def __init__(self, value=Undefined, **kwargs):
-        super().__init__(QMagicguiSubWindowDrop, value=value, **kwargs)
+    # `None` is shown as empty, so magicgui>=0.11 must not wrap this widget in an
+    # `OptionalEdit` (older magicgui ignores this attribute)
+    supports_none = True
+
+    _backend_type = QMagicguiSubWindowDrop
 
     def get_value(self) -> SubWindow:
         out = super().get_value()
@@ -118,13 +126,11 @@ class SubWindowDrop(_ModelDropValueWidget[SubWindow]):
 
 
 class ModelListDrop(_ModelDropValueWidget[list[WidgetDataModel]]):
-    def __init__(self, value=Undefined, **kwargs):
-        super().__init__(QMagicguiModelDropList, value=value, **kwargs)
+    _backend_type = QMagicguiModelDropList
 
 
 class SubWindowListDrop(_ModelDropValueWidget[list[SubWindow]]):
-    def __init__(self, value=Undefined, **kwargs):
-        super().__init__(QMagicguiSubWindowDropList, value=value, **kwargs)
+    _backend_type = QMagicguiSubWindowDropList
 
 
 def _assert_str(t):

@@ -23,9 +23,5 @@ class NumericDTypeEdit(ValueWidget[str]):
             value = "float64"
         elif isinstance(value, np.dtype):
             value = str(value)
-        ValueWidget.__init__(
-            self,
-            value=value,
-            widget_type=QBaseNumericDTypeEdit,
-            **kwargs,
-        )
+        kwargs["widget_type"] = QBaseNumericDTypeEdit
+        ValueWidget.__init__(self, value=value, **kwargs)
